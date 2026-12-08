@@ -132,7 +132,7 @@ impl MessagingRepository {
         };
         Ok(PhotonConversation::with_message(
             contact,
-            Some(Box::new(PhotonMessage::try_from(message)?)),
+            Some(PhotonMessage::try_from(message)?),
             session_context,
         ))
     }
@@ -676,12 +676,9 @@ impl TryFrom<&PhotonChannel> for (RecordContact, Vec<RecordChannelMember>) {
 
 impl From<&PhotonMessage> for RecordMessage {
     fn from(message: &PhotonMessage) -> Self {
-        let payload = if !message.payload_bytes.is_empty() {
-            Some(message.payload_bytes.clone())
-        } else if let Some(content) = &message.content {
-            Some(content.serialize())
-        } else {
-            None
+        let payload = match &message.payload {
+            serde_cbor::Value::Bytes(bytes) if !bytes.is_empty() => Some(bytes.clone()),
+            _ => message.content.as_ref().map(|content| content.serialize()),
         };
         let content_type = message
             .content
@@ -723,8 +720,8 @@ impl From<RecordMessage> for PhotonMessage {
         let payload = record.payload.unwrap_or_default();
         let mut message = PhotonMessage::restore(
             record.rid,
-            Some(identifier(&record.conversation_id)),
             record.version,
+            Some(identifier(&record.conversation_id)),
             identifier(&record.id),
             identifier(&record.recipient),
             MessageType::try_from(record.message_type).unwrap(),
@@ -734,9 +731,8 @@ impl From<RecordMessage> for PhotonMessage {
             record.sent_at,
             record.received_at,
         ).unwrap();
-        message.payload_bytes = payload;
-        if !message.payload_bytes.is_empty() {
-            message.content = Some(PhotonContent::parse(&message.payload_bytes).unwrap());
+        if !payload.is_empty() {
+            message.content = Some(PhotonContent::parse(&payload).unwrap());
         }
         message
     }

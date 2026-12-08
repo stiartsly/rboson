@@ -31,12 +31,13 @@ use crate::{
     InviteTicket,
     Conversation,
     ConversationHandler,
-    message::Message,
+    MessageHandler,
     contact::{Contact, ContactType},
     ContactHandler,
 };
 use super::{
     PhotonContact,
+    PhotonMessage,
     SessionContext,
 };
 
@@ -45,7 +46,7 @@ pub struct PhotonConversation {
     contact         : PhotonContact,
     session_context : SessionContext,
 
-    last_message    : Option<Message>,
+    last_message    : Option<PhotonMessage>,
     preview         : Option<String>,
 }
 
@@ -61,7 +62,7 @@ impl PhotonConversation {
 
     pub(crate) fn with_message(
         contact: PhotonContact,
-        message: Option<Message>,
+        message: Option<PhotonMessage>,
         session_context: SessionContext
     ) -> Self {
         let mut conversation = Self {
@@ -77,7 +78,7 @@ impl PhotonConversation {
         conversation
     }
 
-    fn preview_for(message: &Message) -> Result<Option<String>> {
+    fn preview_for(message: &PhotonMessage) -> Result<Option<String>> {
         let Some(content) = message.payload_as_content() else {
             return Ok(None);
         };
@@ -109,7 +110,7 @@ impl PhotonConversation {
         Ok(Some(snippet))
     }
 
-    pub(crate) fn update(&mut self, message: Message) -> Result<()> {
+    pub(crate) fn update(&mut self, message: PhotonMessage) -> Result<()> {
         if message.conversation_id()
             .map(|id| id != self.contact.id())
             .unwrap_or(true) {

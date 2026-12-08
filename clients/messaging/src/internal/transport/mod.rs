@@ -239,6 +239,3 @@ mod outbound;
 mod mqtt;
 pub(crate) use rpc_server::RpcServer;
 
-#[cfg(test)]
-#[path = "../unitests/test_transport.rs"]
-mod test_transport;

@@ -18,11 +18,11 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-#[path = "../verticle/client.rs"]       mod client;
-#[path = "../verticle/commands.rs"]     mod commands;
-#[path = "../verticle/event.rs"]        mod event;
-#[path = "../verticle/runtime.rs"]      mod runtime;
-#[path = "../verticle/promise.rs"]      mod promise;
+mod client;
+mod commands;
+mod event;
+mod runtime;
+mod promise;
 
 use std::{
     result::Result as StdResult,

@@ -21,8 +21,8 @@
 use serde::{Serialize, Deserialize};
 use serde_repr::{Serialize_repr, Deserialize_repr};
 
-use boson_api::errors::{
-    ArgumentError,
+use boson_api::{
+    errors::ArgumentError,
     Error,
     Result,
 };
@@ -76,9 +76,6 @@ impl ContactSync {
         mutations: Vec<ContactMutation>,
         contacts: Vec<OpaqueContact>,
     ) -> Result<Self> {
-        if revision < 0 {
-            return Err(ArgumentError::new("Contact sync revision is negative"));
-        }
         if !mutations.is_empty() && !contacts.is_empty() {
             return Err(ArgumentError::new(
                 "Mutations and contacts can not be both present",
@@ -110,6 +107,21 @@ impl ContactSync {
             mutations,
             contacts,
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn up_to_date(revision: i32) -> Result<Self> {
+        Self::new(revision, SyncType::UpToDate, Vec::new(), Vec::new())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn delta(revision: i32, mutations: Vec<ContactMutation>) -> Result<Self> {
+        Self::new(revision, SyncType::Delta, mutations, Vec::new())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn snapshot(revision: i32, contacts: Vec<OpaqueContact>) -> Result<Self> {
+        Self::new(revision, SyncType::Snapshot, Vec::new(), contacts)
     }
 
     pub(crate) fn kind(&self) -> SyncType {

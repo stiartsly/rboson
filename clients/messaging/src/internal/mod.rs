@@ -18,27 +18,25 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+mod dto;
+pub(crate) mod rpc;
 pub(crate) mod serde;
+
 pub(crate) mod handshake;
 pub(crate) mod notification;
 pub(crate) mod photon_content;
-pub(crate) mod contact_mutation;
-pub(crate) mod contact_sync;
-pub(crate) mod contact_opaque;
 pub(crate) mod topic;
-pub(crate) mod channel_info;
-pub(crate) mod channel_info_update;
-pub(crate) mod channel_members_role;
-pub(crate) mod channel_session_rotation;
-pub(crate) mod new_channel_info;
+
 pub(crate) mod session_context;
 pub(crate) mod connection_listener;
 
+pub(crate) mod message_originated;
 pub(crate) mod message_builder;
 pub(crate) mod channel_member;
 
 pub(crate) mod messaging_repository;
 pub(crate) mod verticle;
+pub(crate) mod transport;
 
 pub(crate) mod photon_message;
 pub(crate) mod photon_channel;
@@ -48,15 +46,18 @@ pub(crate) mod photon_conversation;
 pub(crate) mod photon_friend_request;
 
 pub(crate) use {
-    channel_session_rotation::SessionKeyRotation as ChannelSessionKeyRotation,
-    new_channel_info::NewChannelInfo,
-    channel_info::ChannelInfo,
-    channel_members_role::ChannelMembersRole,
-    channel_info_update::ChannelInfoUpdate,
-
-    contact_sync::{ContactSync, SyncType},
-    contact_mutation::{ContactMutation, MutationData},
-    contact_opaque::OpaqueContact,
+    dto::{
+        ChannelInfo,
+        ChannelInfoUpdate,
+        ChannelMembersRole,
+        ChannelSessionKeyRotation,
+        ContactMutation,
+        ContactSync,
+        MutationData,
+        NewChannelInfo,
+        OpaqueContact,
+        SyncType,
+    },
 
     photon_channel::PhotonChannel,
     photon_contact::PhotonContact,
@@ -71,6 +72,7 @@ pub(crate) use {
     message_builder::ClientMessageBuilder,
 
     session_context::SessionContext,
+    message_originated::MessageOriginated,
     serde as serde_utils,
     topic::Topic,
     messaging_repository::MessagingRepository

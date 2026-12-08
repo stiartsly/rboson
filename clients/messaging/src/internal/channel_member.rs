@@ -21,14 +21,17 @@
 use std::time::SystemTime;
 use serde::{Serialize, Deserialize};
 
-use boson_api::Id;
-use crate::channel::Role;
-use crate::ChannelMemberHandler;
-use crate::internal::serde_utils::role;
+use boson_api::{utils, Id};
+use crate::{
+    channel::Role,
+    ChannelMemberHandler,
+    internal::serde_utils::role,
+};
 
 #[derive(Serialize, Deserialize)]
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct PhotonChannelMember {
+    #[serde(with = "utils::id")]
     id: Id,
     #[serde(rename = "r", with = "role")]
     role: i32,

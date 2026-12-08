@@ -38,7 +38,7 @@ use crate::{
 };
 
 use crate::internal::topic::Topic;
-use crate::transport::RpcServer;
+use crate::internal::transport::RpcServer;
 
 #[path = "cert_verifier.rs"]
 mod cert_verifier;

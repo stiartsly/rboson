@@ -74,11 +74,6 @@ impl Handshake {
         &self.body
     }
 
-    #[allow(unused)]
-    pub(crate) fn set_from(&mut self, from: Id) {
-        self.from = Some(from);
-    }
-
     pub(crate) fn serialize(&self) -> Vec<u8> {
         serde_cbor::to_vec(self).expect("Serializing handshake failed")
     }

@@ -71,8 +71,8 @@ use crate::internal::{
     handshake::{self, Handshake},
     notification::{self, Notification},
 };
-use crate::rpc::request::RPCRequest;
-use crate::rpc::response;
+use crate::internal::rpc::request::RPCRequest;
+use crate::internal::rpc::response;
 use super::RpcServer;
 
 #[derive(Deserialize)]
@@ -101,10 +101,7 @@ pub(super) struct ContactState {
 }
 
 impl PhotonMessage {
-    fn set_content(&mut self, content: PhotonContent) -> Message {
-        self.content = Some(content);
-        Box::new(self.clone()) as Message
-    }
+
 }
 
 impl RpcServer {
@@ -253,8 +250,7 @@ impl RpcServer {
             }
         };
 
-        message.payload = Value::Bytes(decrypted.clone());
-        message.payload_bytes = decrypted;
+        message.payload = Value::Bytes(decrypted);
         Ok(())
     }
 
@@ -1198,15 +1194,13 @@ impl RpcServer {
 
     async fn process_incoming_handshake(&self, message: &PhotonMessage, from: &Id) {
         // Step 1: Decode the handshake payload.
-        let mut handshake = match Handshake::parse(&message.payload_bytes) {
+        let handshake = match Handshake::parse(message.payload_as_bytes()) {
             Ok(handshake) => handshake,
             Err(error) => {
                 warn!("Parsing handshake message from {from} failed: {error}");
                 return;
             }
         };
-        handshake.set_from(*from);
-
         match handshake.body() {
             handshake::Body::FriendRequest(hello) => {
                 trace!("Received a friend request from {from}");
@@ -1368,7 +1362,7 @@ impl RpcServer {
         }
 
         // Step 2: Decode the handshake payload.
-        let handshake = match Handshake::parse(&message.payload_bytes) {
+        let handshake = match Handshake::parse(message.payload_as_bytes()) {
             Ok(handshake) => handshake,
             Err(error) => {
                 warn!("Parsing outgoing handshake from {from} failed: {error}");
@@ -1476,14 +1470,14 @@ impl RpcServer {
             return Err(StateError::new("Received a message from self").into());
         }
 
-        let content = match PhotonContent::parse(&message.payload_bytes) {
+        let content = match PhotonContent::parse(message.payload_as_bytes()) {
             Ok(content) => content,
             Err(error) => {
                 warn!("Malformed incoming content: {error}");
                 return Err(error);
             }
         };
-        let content_message = message.set_content(content);
+        message.set_content(content);
         message.set_from(*from);
 
         if let Err(error) = self.repository.borrow_mut().put_message(&mut message) {
@@ -1499,7 +1493,7 @@ impl RpcServer {
 
         match self.conversation_or_create(&conversation_id).await {
             Ok(mut conversation) => {
-                if let Err(error) = conversation.update(content_message.clone()) {
+                if let Err(error) = conversation.update(message.clone()) {
                     warn!("Failed to update conversation {conversation_id}: {error}");
                 }
                 let _ = self.repository.borrow_mut().put_conversation(conversation);
@@ -1509,14 +1503,14 @@ impl RpcServer {
             }
         }
 
-        self.message_listener.on_message(&content_message);
+        self.message_listener.on_message(&(Box::new(message) as Message));
         Ok(())
     }
 
     fn process_outgoing_content_message(&self, mut message: PhotonMessage, from: Id) {
         let contact_id = message.conversation_id().copied().unwrap_or(*message.recipient());
 
-        let content = match PhotonContent::parse(&message.payload_bytes) {
+        let content = match PhotonContent::parse(message.payload_as_bytes()) {
             Ok(content) => content,
             Err(error) => {
                 warn!("Malformed outgoing content: {error}");

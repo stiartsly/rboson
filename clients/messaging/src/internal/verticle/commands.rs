@@ -28,7 +28,7 @@ use futures::{
     stream::FuturesUnordered,
 };
 use boson_api::errors::Result;
-use crate::transport::RpcServer;
+use crate::internal::transport::RpcServer;
 use super::{
     promise::Promise,
     event::{Event, Body}

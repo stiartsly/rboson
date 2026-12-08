@@ -68,7 +68,7 @@ use crate::internal::{
     SessionContext,
     handshake::Handshake,
 };
-use crate::rpc::{
+use crate::internal::rpc::{
     response,
     error::RPCError,
     request::RPCRequest,
@@ -1206,13 +1206,13 @@ impl RpcServer {
         message.set_from(*self.user_id());
         self.repository.borrow_mut().put_message(&mut message)?;
 
-        let content_bytes = message.payload_bytes.clone();
+        let content_bytes = message.payload_as_bytes();
         let (encrypted, session_context) = {
             let mut sessions = self.session_contexts.lock().unwrap();
             let session = sessions.get_mut(&recipient).ok_or_else(|| {
                 StateError::new(format!("No friend session for {recipient}"))
             })?;
-            (session.tx_crypto_context()?.encrypt_into(&content_bytes)?, session.clone())
+            (session.tx_crypto_context()?.encrypt_into(content_bytes)?, session.clone())
         };
 
         let (_, payload) = super::transport::seal_for(
@@ -1253,14 +1253,13 @@ impl RpcServer {
                     message.created_ms(),
                 )) as Contact
             });
-        let boxed_message: Message = Box::new(message);
         update_conversation(
             &self.repository.borrow().conversations_handle(),
             contact,
             session_context,
-            boxed_message.clone(),
+            message.clone(),
         )?;
-        Ok(boxed_message)
+        Ok(Box::new(message))
     }
 }
 
@@ -1281,7 +1280,7 @@ pub(super) fn update_conversation(
     conversations: &Arc<Mutex<HashMap<Id, PhotonConversation>>>,
     contact: Contact,
     session_context: SessionContext,
-    message: Message,
+    message: PhotonMessage,
 ) -> Result<()> {
     let mut conversations = conversations.lock().unwrap();
     let contact_id = *contact.id();
@@ -1312,14 +1311,14 @@ impl RpcServer {
                             "No channel session context for {conversation_id}"
                         ))
                     })?;
-                    session.tx_crypto_context()?.encrypt_into(payload)?
+                    session.tx_crypto_context()?.encrypt_into(&payload)?
                 }
                 MessageType::Control => {
                     if message.recipient() == self.peer_id() {
                         payload.to_vec()
                     } else {
                         self.user_identity
-                            .encrypt_into(message.recipient(), payload)
+                            .encrypt_into(message.recipient(), &payload)
                             .map_err(|error| {
                                 EncodingError::new(format!(
                                     "Encrypting message payload failed: {error}"
@@ -1335,7 +1334,7 @@ impl RpcServer {
                 }
                 MessageType::Handshake => self
                     .user_identity
-                    .encrypt_into(message.recipient(), payload)
+                    .encrypt_into(message.recipient(), &payload)
                     .map_err(|error| {
                         EncodingError::new(format!(
                             "Encrypting message payload failed: {error}"

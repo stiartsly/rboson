@@ -75,12 +75,8 @@ pub(crate) struct PhotonMessage {
     #[serde(skip)]
     received_at: Option<i64>,
 
-
-    #[serde(skip)]
-    pub(crate)  payload_bytes: Vec<u8>,
     #[serde(skip)]
     pub(crate) content: Option<PhotonContent>,
-
 }
 
 impl PhotonMessage {
@@ -93,15 +89,20 @@ impl PhotonMessage {
         created_at: i64,
         payload: Value,
     ) -> Self {
-        Self::new(
-            Self::VERSION,
+        Self {
+            rid: 0,
+            version: Self::VERSION,
             id,
             recipient,
-            message_type,
-            None,
+            message_type: message_type as i32,
+            from: None,
             created_at,
             payload,
-        )
+            received_at: None,
+            sent_at: None,
+            content: None,
+            conversation_id: None,
+        }
     }
 
     pub(crate) fn content(
@@ -110,13 +111,13 @@ impl PhotonMessage {
         created_at: i64,
         content: PhotonContent,
     ) -> Self {
-        let payload_bytes = content.serialize();
+        let encoded = content.serialize();
         let mut message = Self::outgoing(
             id,
             recipient,
             MessageType::Content,
             created_at,
-            Value::Bytes(payload_bytes),
+            Value::Bytes(encoded),
         );
         message.content = Some(content);
         message
@@ -124,8 +125,8 @@ impl PhotonMessage {
 
     pub(crate) fn restore(
         rid: i64,
-        conversation_id: Option<Id>,
         version: i32,
+        conversation_id: Option<Id>,
         id: Id,
         recipient: Id,
         message_type: MessageType,
@@ -140,73 +141,33 @@ impl PhotonMessage {
                 format!("Unsupported message version: {version}")
             ).into());
         }
-        let mut message = Self::new(
-            version,
-            id,
-            recipient,
-            message_type,
-            from,
-            created_at,
-            payload,
-        );
-        message.rid = rid;
-        message.conversation_id = conversation_id;
-        if sent_at > 0 {
-            message.sent_at = Some(sent_at);
-        }
-        if received_at > 0 {
-            message.received_at = Some(received_at);
-        }
-        Ok(message)
-    }
 
-    pub(crate) fn with_payload(message: &Self, payload: Value) -> Self {
-        let mut message = message.clone();
-        message.set_payload_value(payload);
-        message
-    }
-
-    pub(crate) fn new(
-        version: i32,
-        id: Id,
-        recipient: Id,
-        message_type: MessageType,
-        from: Option<Id>,
-        created_at: i64,
-        payload: Value,
-    ) -> Self {
-        let payload_bytes = match &payload {
-            Value::Bytes(bytes) => bytes.clone(),
-            _ => Vec::new(),
-        };
-        Self {
-            rid: 0,
-            version,
-            id,
-            recipient,
-            message_type: message_type as i32,
-            from,
-            created_at,
-            payload,
-            received_at: None,
-            sent_at: None,
-            payload_bytes,
-            content: None,
-            conversation_id: None,
-        }
+        Ok(
+            Self {
+                rid,
+                version,
+                id,
+                recipient,
+                message_type: message_type as i32,
+                from,
+                created_at,
+                payload,
+                sent_at: if sent_at > 0 { Some(sent_at) } else { None },
+                received_at: if received_at > 0 { Some(received_at) } else { None },
+                content: None,
+                conversation_id,
+            }
+        )
     }
 
     pub(crate) fn set_payload(&mut self, payload: Vec<u8>) {
-        self.payload_bytes = payload.clone();
         self.payload = Value::Bytes(payload);
+        self.content = None;
     }
 
     pub(crate) fn set_payload_value(&mut self, payload: Value) {
-        self.payload_bytes = match &payload {
-            Value::Bytes(bytes) => bytes.clone(),
-            _ => Vec::new(),
-        };
         self.payload = payload;
+        self.content = None;
     }
 
     pub(crate) fn set_conversation_id(&mut self, conversation_id: Id) {
@@ -241,6 +202,10 @@ impl PhotonMessage {
         self.from.as_ref().ok_or_else(|| {
             boson_api::errors::StateError::new("Message sender is not set").into()
         })
+    }
+
+    pub(crate) fn set_content(&mut self, content: PhotonContent) {
+        self.content = Some(content);
     }
 
     pub(crate) fn version(&self) -> i32 {
@@ -312,7 +277,11 @@ impl MessageHandler for PhotonMessage {
     }
 
     fn payload_as_bytes(&self) -> &[u8] {
-        &self.payload_bytes
+        if let Value::Bytes(ref bytes) = self.payload {
+            bytes
+        } else {
+            &[]
+        }
     }
 
     fn payload_as_content(&self) -> Option<Box<dyn MessageContentHandler>> {
@@ -323,7 +292,6 @@ impl MessageHandler for PhotonMessage {
         Box::new(self.clone())
     }
 }
-
 
 #[cfg(test)]
 #[path = "../unitests/test_message.rs"]

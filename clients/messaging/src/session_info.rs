@@ -53,6 +53,21 @@ pub struct SessionInfo {
 }
 
 impl SessionInfo {
+    #[cfg(test)]
+    pub(crate) fn new(
+        device_id: Id,
+        online: bool,
+        last_active_ms: u64,
+        last_address: Option<String>,
+    ) -> Self {
+        Self {
+            device_id,
+            online,
+            last_active_ms,
+            last_address,
+        }
+    }
+
     pub fn device_id(&self) -> &Id {
         &self.device_id
     }

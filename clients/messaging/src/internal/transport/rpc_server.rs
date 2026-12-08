@@ -52,7 +52,7 @@ use crate::internal::{
     MessagingRepository,
     verticle::VerticleOptions,
 };
-use crate::rpc::call::Calls;
+use crate::internal::rpc::call::Calls;
 use super::mqtt::ClientHandle;
 
 

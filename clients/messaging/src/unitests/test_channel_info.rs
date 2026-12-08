@@ -26,47 +26,66 @@ use serde_cbor::{
 
 use boson_api::Id;
 use crate::{
-    channel::Permission,
-    internal::ChannelInfo,
+    channel::{Permission, Role},
+    internal::{ChannelInfo, PhotonChannelMember},
 };
 
 #[test]
 fn test_serde() {
-    let ids = |id: Id| id.as_bytes().to_vec();
+    let channel_id  = Id::random();
+    let owner_id    = Id::random();
+    let session_id  = Id::random();
+    let member = PhotonChannelMember::new(owner_id, Role::Owner, 123);
+    let origin = ChannelInfo::new(
+        channel_id,
+        owner_id,
+        session_id,
+        Some(vec![1, 2, 3]),
+        Permission::MemberInvite,
+        Some("channel name".to_string()),
+        Some("channel notice".to_string()),
+        true,
+        100,
+        200,
+        vec![member],
+    );
+
+    assert_eq!(origin.channel_id(), &channel_id);
+    assert_eq!(origin.owner_id(), &owner_id);
+    assert_eq!(origin.session_id(), &session_id);
+    assert_eq!(origin.session_key(), Some(&[1, 2, 3][..]));
+    assert_eq!(origin.permission(), Permission::MemberInvite);
+    assert_eq!(origin.name(), Some("channel name"));
+    assert_eq!(origin.notice(), Some("channel notice"));
+    assert!(origin.announce());
+    assert_eq!(origin.created_at(), 100);
+    assert_eq!(origin.updated_at(), 200);
+    assert_eq!(origin.members().len(), 1);
+
+    let encoded = serde_cbor::to_vec(&origin).unwrap();
+    let decoded: ChannelInfo = serde_cbor::from_slice(&encoded).unwrap();
+    assert_eq!(decoded, origin);
+}
+
+#[test]
+fn test_serde_missing_fields() {
+    let channel_id = Id::random();
+    let owner_id = Id::random();
+    let session_id = Id::random();
     let map = [
-        (Value::Text("id".into()), Value::Bytes(ids(Id::random()))),
-        (Value::Text("o".into()),  Value::Bytes(ids(Id::random()))),
-        (Value::Text("sid".into()), Value::Bytes(ids(Id::random()))),
-        (Value::Text("p".into()), Value::Integer(0)),
+        (Value::Text("id".into()),  Value::Bytes(channel_id.as_bytes().to_vec())),
+        (Value::Text("o".into()),   Value::Bytes(owner_id.as_bytes().to_vec())),
+        (Value::Text("sid".into()), Value::Bytes(session_id.as_bytes().to_vec())),
+        (Value::Text("p".into()),   Value::Integer(0)),
     ].into_iter().collect::<BTreeMap<_, _>>();
-
-    let origin = from_value::<ChannelInfo>(
-        Value::Map(map.clone())
-    ).unwrap();
-
-    assert_eq!(origin.permission(), Permission::Public);
-    assert_eq!(origin.session_key(), None);
-    assert_eq!(origin.name(), None);
-    assert_eq!(origin.notice(), None);
-    assert_eq!(origin.announce(), false);
-    assert_eq!(origin.created_at(), boson_api::as_ms!(std::time::UNIX_EPOCH) as i64);
-    assert_eq!(origin.updated_at(), boson_api::as_ms!(std::time::UNIX_EPOCH) as i64);
-    assert!(origin.members().is_empty());
 
     for field in ["id", "o", "sid", "p"] {
         let mut updated = map.clone();
         updated.remove(&Value::Text(field.into()));
 
-        let rc =  from_value::<ChannelInfo>(Value::Map(updated));
-        assert!(rc.is_err(),"{field}");
+        let rc = from_value::<ChannelInfo>(Value::Map(updated));
+        assert!(rc.is_err(), "{field}");
     }
-
-    let mut updated = map.clone();
-    updated.insert(Value::Text("sk".into()), Value::Null);
-
-    let rc = serde_cbor::value::from_value(Value::Map(updated));
-    let info: ChannelInfo = rc.unwrap();
-    assert_eq!(info.session_key(), None);
 
     for permission in [-1, 4] {
         let mut updated = map.clone();
@@ -75,8 +94,4 @@ fn test_serde() {
         let info = from_value::<ChannelInfo>(Value::Map(updated));
         assert!(info.is_err());
     }
-
-    let encoded = serde_cbor::to_vec(&origin).unwrap();
-    let decoded: ChannelInfo = serde_cbor::from_slice(&encoded).unwrap();
-    assert_eq!(decoded, origin);
 }

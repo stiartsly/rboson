@@ -232,6 +232,7 @@ pub(crate) struct RecordChannelMember {
     #[diesel(sql_type = Binary)]
     pub(crate) id: Vec<u8>,
     #[diesel(sql_type = Binary)]
+    #[allow(unused)]
     pub(crate) channel_id: Vec<u8>,
     #[diesel(sql_type = Integer)]
     pub(crate) role: i32,

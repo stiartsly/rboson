@@ -24,7 +24,7 @@ use serde_cbor::Value;
 
 use boson_api::{utils, CryptoIdentity, Id, Identity, Result};
 use crate::errors::{AuthenticationError, EncodingError};
-use super::PhotonContact;
+use crate::internal::PhotonContact;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct OpaqueContact {

@@ -20,14 +20,14 @@
 
 use crate::internal::handshake::*;
 
-        #[test]
+#[test]
 fn test_friend_request() {
     let tm = 42_i64;
-    let hello = Some("hello from the other side".to_string());
-    let hs = Handshake::friend_request(hello.clone(), tm);
+    let hello: &str = "hello from the other side";
+    let hs = Handshake::friend_request(Some(hello.to_string()), tm);
 
     assert_eq!(hs.timestamp, tm);
-    assert_eq!(hs.body, Body::FriendRequest(hello.clone()));
+    assert_eq!(hs.body, Body::FriendRequest(Some(hello.to_string())));
     assert!(hs.from.is_none());
 
     let encoded = hs.serialize();
@@ -35,7 +35,7 @@ fn test_friend_request() {
             .expect("friend request should deserialize");
 
     assert_eq!(decoded.timestamp, tm);
-    assert_eq!(decoded.body, Body::FriendRequest(hello));
+    assert_eq!(decoded.body, Body::FriendRequest(Some(hello.to_string())));
     assert!(decoded.from.is_none());
 }
 

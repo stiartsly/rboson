@@ -60,7 +60,7 @@ fn test_serde() {
 }
 
 #[test]
-fn test_revise() {
+fn test_revised() {
     let inviter = CryptoIdentity::new();
     let ticket = InviteTicket::create(
         &inviter,

@@ -18,8 +18,20 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-mod message_originated;
+pub(super) mod channel_info;
+pub(super) mod channel_info_update;
+pub(super) mod channel_members_role;
+pub(super) mod channel_session_rotation;
+pub(super) mod contact_mutation;
+pub(super) mod contact_opaque;
+pub(super) mod contact_sync;
+pub(super) mod new_channel_info;
 
-pub(crate) use {
-    message_originated::MessageOriginated,
-};
+pub(crate) use channel_info::ChannelInfo;
+pub(crate) use channel_info_update::ChannelInfoUpdate;
+pub(crate) use channel_members_role::ChannelMembersRole;
+pub(crate) use channel_session_rotation::SessionKeyRotation as ChannelSessionKeyRotation;
+pub(crate) use contact_mutation::{ContactMutation, MutationData};
+pub(crate) use contact_opaque::OpaqueContact;
+pub(crate) use contact_sync::{ContactSync, SyncType};
+pub(crate) use new_channel_info::NewChannelInfo;

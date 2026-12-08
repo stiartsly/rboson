@@ -86,6 +86,16 @@ pub(crate) struct Notification {
 }
 
 impl Notification {
+    #[cfg(test)]
+    pub(crate) fn new(id: Id, source: Id, timestamp: i64, body: Body) -> Self {
+        Self {
+            id,
+            source,
+            timestamp,
+            body,
+        }
+    }
+
     pub(crate) fn source(&self) -> &Id {
         &self.source
     }

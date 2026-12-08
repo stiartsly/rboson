@@ -22,11 +22,8 @@
 // with the workspace lints.
 #![allow(missing_docs)]
 
-pub(crate) mod interfaces;
 pub(crate) mod internal;
-pub(crate) mod transport;
 pub(crate) mod database;
-pub(crate) mod rpc;
 
 pub mod client;
 pub mod options;
@@ -117,4 +114,4 @@ pub use message::{
     MessageHandler,
 };
 
-pub(crate) use interfaces::MessageOriginated;
+pub(crate) use internal::MessageOriginated;

@@ -25,7 +25,7 @@ use boson_api::{
     Id,
 };
 use crate::Permission;
-use super::{
+use crate::internal::{
     PhotonChannelMember,
     serde_utils::permission
 };
@@ -78,6 +78,36 @@ pub(crate) struct ChannelInfo {
 }
 
 impl ChannelInfo {
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new(
+        channel_id: Id,
+        owner_id: Id,
+        session_id: Id,
+        session_key: Option<Vec<u8>>,
+        permission: Permission,
+        name: Option<String>,
+        notice: Option<String>,
+        announce: bool,
+        created_at: i64,
+        updated_at: i64,
+        members: Vec<PhotonChannelMember>,
+    ) -> Self {
+        Self {
+            channel_id,
+            owner_id,
+            session_id,
+            session_key,
+            permission: permission as i32,
+            name,
+            notice,
+            announce,
+            created_at,
+            updated_at,
+            members,
+        }
+    }
+
     pub(crate) fn channel_id(&self) -> &Id {
         &self.channel_id
     }
@@ -124,5 +154,5 @@ impl ChannelInfo {
 }
 
 #[cfg(test)]
-#[path = "../unitests/test_channel_info.rs"]
+#[path = "../../unitests/test_channel_info.rs"]
 mod test_channel_info;

@@ -18,26 +18,51 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-use std::time::SystemTime;
+use std::fmt;
+use serde::{Serialize, Deserialize};
 
-use boson_api::{Result, Id};
-use super::contact::Contact;
+use boson_api::Id;
+use crate::channel::Role;
 
-/// A conversation between the local user and another party (person or channel).
-///
-pub trait Conversation: Send + Sync {
-    /// The unique identifier of this conversation (same as the participant's `Id`).
-    fn id(&self) -> &Id;
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct ChannelMembersRole {
+    #[serde(rename = "ids")]
+    member_ids: Vec<Id>,
 
-    /// The contact representing the other participant.
-    fn contact(&self) -> &Box<dyn Contact>;
-
-    /// Whether this is a channel (group) conversation.
-    fn is_channel(&self) -> bool;
-
-    /// Short text preview of the most recent activity.
-    fn preview(&self) -> Result<Option<&str>>;
-
-    /// When this conversation was last updated.
-    fn updated_at(&self) -> Option<SystemTime>;
+    #[serde(rename = "r")]
+    role: i32,
 }
+
+impl ChannelMembersRole {
+    pub(crate) fn new(member_ids: Vec<Id>, role: Role) -> Self {
+        Self {
+            member_ids,
+            role: role as i32
+        }
+    }
+
+    pub(crate) fn member_ids(&self) -> &[Id] {
+        &self.member_ids
+    }
+
+    pub(crate) fn role(&self) -> Role {
+        Role::from_i32(self.role)
+    }
+
+    pub(crate) fn ids_take(&mut self) -> Vec<Id> {
+        std::mem::take(&mut self.member_ids)
+    }
+}
+
+impl fmt::Display for ChannelMembersRole {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f,"ChannelMembersRole={{ member_ids: {:?}, role: {:?} }}",
+            self.member_ids,
+            self.role
+        )
+    }
+}
+
+#[cfg(test)]
+#[path = "../../unitests/test_channel_members_role.rs"]
+mod test_channel_members_role;

@@ -142,13 +142,6 @@ impl RpcServer {
         Ok(())
     }
 
-    pub(crate) async fn remove_channel(&self, channel_id: &Id) {
-        if let Err(error) = self.repository.borrow_mut().remove_channel_locally(channel_id) {
-            warn!("Failed to remove channel {channel_id}: {error}");
-        }
-        self.repository.borrow_mut().remove_conversation_cache(channel_id);
-    }
-
     pub(crate) async fn remove_contact(&self, contact_id: &Id) {
         let revision = self.contacts_revision.get();
         if let Err(error) = self.repository
@@ -160,20 +153,6 @@ impl RpcServer {
         self.repository.borrow_mut().remove_channel_locally(contact_id).ok();
         self.repository.borrow_mut().remove_conversation_cache(contact_id);
         self.blocked_contacts.lock().unwrap().remove(contact_id);
-    }
-
-    pub(crate) async fn remove_channels(&self) {
-        let ids = self.repository.borrow_mut().stored_channels()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|channel| channel.id)
-            .collect::<Vec<_>>();
-        if let Err(error) = self.repository.borrow_mut().remove_channels(self.contacts_revision.get()) {
-            warn!("Failed to remove channels: {error}");
-        }
-        for id in ids {
-            self.repository.borrow_mut().remove_conversation_cache(&id);
-        }
     }
 
     pub(crate) async fn conversation_or_create(&self, id: &Id) -> Result<Rc<RefCell<PhotonConversation>>> {
@@ -204,10 +183,6 @@ impl RpcServer {
 
     pub(crate) fn invalidate_conversation_context(&self, id: &Id) {
         self.repository.borrow_mut().remove_conversation_cache(id);
-    }
-
-    pub(crate) fn put_conversation(&self, conversation: PhotonConversation) -> Result<()> {
-        self.repository.borrow_mut().put_conversation(conversation)
     }
 
     pub(crate) fn put_friend_request(&self, request: &PhotonFriendRequest) -> Result<()> {

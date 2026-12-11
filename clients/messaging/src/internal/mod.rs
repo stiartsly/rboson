@@ -28,7 +28,6 @@ pub(crate) mod photon_content;
 pub(crate) mod topic;
 
 pub(crate) mod session_context;
-pub(crate) mod connection_listener;
 
 pub(crate) mod message_originated;
 pub(crate) mod message_builder;

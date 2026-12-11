@@ -21,9 +21,15 @@
 use std::{
     fmt,
     str::FromStr,
-    time::SystemTime
+    time::{SystemTime, Duration},
+    result::Result as StdResult,
 };
-use serde::{Serialize, Serializer, Deserialize, ser::SerializeMap};
+use serde::{
+    Serialize,
+    Serializer,
+    Deserialize,
+    ser::SerializeMap
+};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use sha2::{Digest,Sha256};
 
@@ -65,26 +71,25 @@ pub struct InviteTicket {
 }
 
 impl Serialize for InviteTicket {
-    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
+    fn serialize<S>(&self, se: S) -> StdResult<S::Ok, S::Error>
     where
         S: Serializer,
     {
         struct Bytes<'a>(&'a [u8]);
-
         impl Serialize for Bytes<'_> {
-            fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
+            fn serialize<S>(&self, se: S) -> StdResult<S::Ok, S::Error>
             where
                 S: Serializer,
             {
-                if serializer.is_human_readable() {
-                    serializer.serialize_str(&STANDARD.encode(self.0))
+                if se.is_human_readable() {
+                    se.serialize_str(&STANDARD.encode(self.0))
                 } else {
-                    serializer.serialize_bytes(self.0)
+                    se.serialize_bytes(self.0)
                 }
             }
         }
 
-        let mut map = serializer.serialize_map(Some(7))?;
+        let mut map = se.serialize_map(Some(7))?;
         map.serialize_entry("c", &self.channel_id)?;
         map.serialize_entry("sid", &self.session_id)?;
         map.serialize_entry("i", &self.inviter)?;
@@ -100,36 +105,23 @@ impl InviteTicket {
     pub const DEFAULT_EXPIRATION_MS: u64 = DEFAULT_EXPIRATION_MS;
     pub const CONTENT_TYPE: &'static str = CONTENT_TYPE;
 
-    pub fn new(
-        channel_id: Id,
-        session_id: Id,
-        inviter: Id,
-        invitee: Option<Id>,
-        expiration: i64,
-        signature: Vec<u8>,
-        session_key: Vec<u8>,
-    ) -> Result<Self> {
-        Ok(Self {
-            channel_id,
-            session_id,
-            inviter,
-            invitee,
-            expiration,
-            signature,
-            session_key,
-        })
-    }
-
-    pub(crate) fn create(
+    pub(crate) fn new(
         inviter: &dyn Identity,
         channel_id: Id,
         session_id: Id,
         invitee: Option<Id>,
-        expiration: i64,
         session_key: Vec<u8>,
     ) -> Result<Self> {
+        let expiration = boson_api::as_ms!(
+            SystemTime::now() +
+            Duration::from_millis(InviteTicket::DEFAULT_EXPIRATION_MS)
+        ) as i64;
         let digest = Self::generate_digest(
-            &channel_id, &session_id, inviter.id(), invitee.as_ref(), expiration,
+            &channel_id,
+            &session_id,
+            inviter.id(),
+            invitee.as_ref(),
+            expiration,
         );
         let signature = inviter
             .sign_into(&digest)
@@ -146,16 +138,10 @@ impl InviteTicket {
         })
     }
 
-    pub fn revise(&self, session_key: Vec<u8>) -> Self {
-        Self {
-            channel_id: self.channel_id,
-            session_id: self.session_id,
-            inviter: self.inviter,
-            invitee: self.invitee,
-            expiration: self.expiration,
-            signature: self.signature.clone(),
-            session_key,
-        }
+    pub fn revised(&self, session_key: Vec<u8>) -> Self {
+        let mut ticket = self.clone();
+        ticket.session_key = session_key;
+        ticket
     }
 
     pub fn channel_id(&self) -> &Id {
@@ -226,7 +212,8 @@ impl TryFrom<&[u8]> for InviteTicket {
 
     fn try_from(value: &[u8]) -> Result<Self> {
         serde_json::from_slice(value).map_err(|e| {
-            EncodingError::new(format!("Decoding invite ticket error: {e}")).into()
+            EncodingError::new(format!(
+                "Decoding invite ticket error: {e}")).into()
         })
     }
 }
@@ -237,7 +224,8 @@ impl FromStr for InviteTicket {
     fn from_str(value: &str) -> Result<Self> {
         serde_json::from_str(value)
             .map_err(|e| {
-                EncodingError::new(format!("Decoding invite ticket error: {e}")).into()
+                EncodingError::new(format!(
+                    "Decoding invite ticket error: {e}")).into()
             })
     }
 }

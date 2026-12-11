@@ -545,7 +545,7 @@ impl Client {
     /// Updates channel metadata.
     pub async fn update_channel_info(&self, channel: &Channel) -> Result<()> {
         self.verticle_client()?
-            .update_channel_info(channel.try_into()?)
+            .update_channel_info(channel.into())
             .await
     }
 

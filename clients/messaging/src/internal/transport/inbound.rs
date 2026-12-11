@@ -44,7 +44,7 @@ use crate::{
     MessageHandler,
     MessageOriginated,
     channel::{Permission, Role},
-    contact::{Contact, ContactHandler, ContactType},
+    contact::{ContactHandler, ContactType},
     errors::{AuthenticationError, EncodingError},
     MessageType
 };
@@ -359,7 +359,7 @@ impl RpcServer {
                     warn!("Received a channel join notification without a session key from {from}, ignored");
                     return Ok(());
                 }
-                let channel = PhotonChannel::from_channel_info(info.clone());
+                let channel = PhotonChannel::from(info);
                 if let Err(error) = self.put_channel(&channel) {
                     warn!("Failed to create channel contact for {from}: {error}");
                     self.contact_sync_needed.set(true);
@@ -400,13 +400,13 @@ impl RpcServer {
                 Ok(())
             }
             notification::Body::ChannelCreate(info) => {
-                let Some(session_key) = info.session_key() else {
+                let Some(_) = info.session_key() else {
                     warn!("Received a channel create notification without a session key, ignored");
                     return Ok(());
                 };
                 trace!("Channel {} created", info.channel_id());
 
-                let new_channel = PhotonChannel::from_channel_info(info.clone());
+                let new_channel = PhotonChannel::from(info);
                 let channel = match self.get_channel(info.channel_id()) {
                     Some(existing) => existing,
                     None => {

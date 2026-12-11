@@ -10,7 +10,6 @@ use boson::messaging::{
     ChannelListener,
     ContactType,
     //ContactHandler,
-    InviteTicket,
     Message,
     MessageListener,
     MessageType,
@@ -529,17 +528,28 @@ mod lifecycle {
     async fn test_operations_require_connection() {
         let client = Client::new(load_options(BOB_YAML));
         let user_id = Id::from(KeyPair::random().public_key());
-        let channel_id = Id::random();
-        let ticket = InviteTicket::new(
-            channel_id,
-            Id::random(),
-            Id::random(),
+
+        // Prepare a real invitation through the public API before stopping the
+        // client, so the connection checks below do not depend on internal
+        // InviteTicket construction.
+        assert!(client.start().await.is_ok());
+        wait_until_ready(&client).await;
+        let channel = create_channel(
+            &client,
+            Permission::OwnerInvite,
+            "API connection validation",
             None,
-            i64::MAX,
-            vec![1; 64],
-            vec![2; 64],
+            false,
         )
-        .unwrap();
+        .await;
+        let channel_id = *channel.id();
+        let ticket = client
+            .create_invite_ticket(&channel_id, None)
+            .await
+            .expect("Invite ticket creation should succeed while connected");
+        assert!(client.remove_channel(&channel_id).await.is_ok());
+        assert!(client.stop().await.is_ok());
+        assert_client_stopped(&client);
 
         assert!(client.conversation(&user_id).await.is_err());
         assert!(client.conversations().await.is_err());

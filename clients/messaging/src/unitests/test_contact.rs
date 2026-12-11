@@ -23,6 +23,7 @@ use crate::{
     contact::ContactType,
     internal::PhotonContact,
     ContactHandler,
+    ContactEditorHandler,
 };
 
 fn new_contact(kind: u8, revision: i32) -> PhotonContact {
@@ -34,8 +35,8 @@ fn new_contact(kind: u8, revision: i32) -> PhotonContact {
     };
     let mut editor = PhotonContact::new(Id::random(), contact_type, 100).edit_contact();
     editor.set_name(Some("Alice".into()));
-    editor.set_remark_option(Some("friend".into()));
-    editor.set_tags_option(Some("test".into()));
+    editor.set_remark("friend".into());
+    editor.set_tags("test".into());
     editor.set_muted(true);
     editor.set_blocked(true);
     editor.set_updated_at(200);
@@ -67,15 +68,14 @@ fn test_serde() {
 fn test_contact_editor() {
     let contact = new_contact(1, 0);
     let mut editor = contact.edit_contact();
-    editor.set_remark_option(Some("updated".into()));
-    editor.set_tags_option(None);
+    editor.set_remark("updated".into());
     editor.set_muted(false);
     editor.set_blocked(false);
     let edited = editor.build();
 
     assert_eq!(edited.id(), contact.id());
     assert_eq!(edited.remark(), Some("updated"));
-    assert_eq!(edited.tags(), None);
+    assert_eq!(edited.tags(), Some("test"));
     assert!(!edited.is_muted());
     assert!(!edited.is_blocked());
     assert_eq!(edited.revision(), contact.revision());

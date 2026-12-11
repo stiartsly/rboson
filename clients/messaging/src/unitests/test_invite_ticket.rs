@@ -18,8 +18,6 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-use std::time::SystemTime;
-
 use boson_api::{
     CryptoIdentity,
     Id,
@@ -32,13 +30,12 @@ fn test_serde() {
     let channel_id = Id::random();
     let session_id = Id::random();
     let invitee = Id::random();
-    let expiration = boson_api::as_ms!(SystemTime::now()) + 60000;
-    let ticket = InviteTicket::create(
+
+    let ticket = InviteTicket::new(
         &inviter,
         channel_id,
         session_id,
         Some(invitee),
-        expiration as i64,
         vec![7; 64],
     )
     .unwrap();
@@ -62,17 +59,16 @@ fn test_serde() {
 #[test]
 fn test_revised() {
     let inviter = CryptoIdentity::new();
-    let ticket = InviteTicket::create(
+    let ticket = InviteTicket::new(
         &inviter,
         Id::random(),
         Id::random(),
         None,
-        i64::MAX,
         vec![1; 64],
     )
     .unwrap();
 
-    let revised = ticket.revise(vec![2; 64]);
+    let revised = ticket.revised(vec![2; 64]);
     assert!(revised.is_bearer_ticket());
     assert!(revised.is_genuine());
     assert_eq!(revised.session_key(), &[2; 64]);

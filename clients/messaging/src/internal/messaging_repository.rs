@@ -231,21 +231,12 @@ impl MessagingRepository {
     }
 
     pub(crate) fn load_contacts(&mut self) -> Result<Vec<PhotonContact>> {
-        Ok(
-            self.store
-                .get_all_contacts()?
-                .into_iter()
-                .map(Into::into)
-                .collect()
+        Ok(self.store
+            .get_all_contacts()?
+            .into_iter()
+            .map(Into::into)
+            .collect()
         )
-    }
-
-    pub(crate) fn contact(&mut self, contact_id: &Id) -> Result<Option<PhotonContact>> {
-        self.load_contact(contact_id)
-    }
-
-    pub(crate) fn contacts(&mut self) -> Result<Vec<PhotonContact>> {
-        self.load_contacts()
     }
 
     pub(crate) fn put_contact(

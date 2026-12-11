@@ -19,12 +19,11 @@
 // SOFTWARE.
 
 use std::{
-    collections::HashMap,
     sync::Arc,
     any::Any,
     time::SystemTime,
+    collections::HashMap,
 };
-
 use serde::{Serialize, Deserialize};
 
 use boson_api::{
@@ -47,7 +46,6 @@ use crate::{
     ChannelHandler,
     ChannelEditorHandler
 };
-
 use super::{
     PhotonContact,
     PhotonChannelMember,
@@ -85,7 +83,7 @@ pub struct PhotonChannel {
     #[serde(skip)]
     members: HashMap<Id, PhotonChannelMember>,
     #[serde(skip)]
-    members_loader: Option<Arc<dyn Fn() -> Vec<PhotonChannelMember> + Send + Sync>> ,
+    _members_loader: Option<Arc<dyn Fn() -> Vec<PhotonChannelMember> + Send + Sync>> ,
     #[serde(skip)]
     members_epoch: u64,
 }
@@ -113,24 +111,7 @@ impl PhotonChannel {
             announce,
             contact,
             members: HashMap::new(),
-            members_loader: None,
-            members_epoch: 0,
-        }
-    }
-
-    pub(crate) fn from_channel_info(info: ChannelInfo) -> Self {
-        let mut members = HashMap::new();
-        for member in info.members() {
-            members.insert(*member.id(), member.clone());
-        }
-        Self {
-            contact     : PhotonContact::from_channel_info(&info),
-            owner       : *info.owner_id(),
-            permission  : info.permission() as i32,
-            notice      : info.notice().map(ToString::to_string),
-            announce    : info.announce(),
-            members,
-            members_loader: None,
+            _members_loader: None,
             members_epoch: 0,
         }
     }
@@ -188,7 +169,10 @@ impl PhotonChannel {
         self.members_epoch += 1;
     }
 
-    pub(crate) fn to_opaque(&self, identity: &boson_api::CryptoIdentity) -> Result<OpaqueContact> {
+    pub(crate) fn to_opaque(
+        &self,
+        identity: &boson_api::CryptoIdentity
+    ) -> Result<OpaqueContact> {
         let encoded = self.serialize();
         let encrypted = identity.encrypt_into(identity.id(), &encoded)?;
         Ok(OpaqueContact::new(
@@ -198,7 +182,7 @@ impl PhotonChannel {
         ))
     }
 
-    pub(crate) fn serialize(&self) -> Vec<u8> {
+    fn serialize(&self) -> Vec<u8> {
         serde_cbor::to_vec(self).expect("Serializing PhotonChannel error")
     }
 
@@ -225,32 +209,6 @@ impl AsRef<dyn ChannelHandler> for PhotonChannel {
     }
 }
 
-impl TryFrom<&crate::channel::Channel> for PhotonChannel {
-    type Error = boson_api::Error;
-
-    fn try_from(channel: &crate::channel::Channel) -> Result<Self> {
-        let contact = PhotonContact::from_channel(channel.as_ref());
-        let mut result = Self::new(
-            contact,
-            *channel.owner(),
-            channel.permission(),
-            channel.notice().map(ToString::to_string),
-            channel.is_announced(),
-        );
-        let members = channel
-            .members()
-            .iter()
-            .map(|member| PhotonChannelMember::new(
-                *member.id(),
-                member.role(),
-                boson_api::as_ms!(member.joined()) as u64,
-            ))
-            .collect();
-        result.set_channel_members(members)?;
-        Ok(result)
-    }
-}
-
 impl Into<Channel> for PhotonChannel {
     fn into(self) -> Channel {
         Box::new(self)
@@ -263,6 +221,34 @@ impl From<Channel> for PhotonChannel {
         *value
             .downcast::<Self>()
             .expect("not a PhotonChannel object")
+    }
+}
+
+impl From<&Channel> for PhotonChannel {
+    fn from(value: &Channel) -> Self {
+        let value: &dyn Any = &**value;
+        value.downcast_ref::<Self>()
+            .expect("not a PhotonChannel object")
+            .clone()
+    }
+}
+
+impl From<&ChannelInfo> for PhotonChannel {
+    fn from(info: &ChannelInfo) -> Self {
+        let mut members = HashMap::new();
+        for member in info.members() {
+            members.insert(*member.id(), member.clone());
+        }
+        Self {
+            contact     : PhotonContact::from(info),
+            owner       : *info.owner_id(),
+            permission  : info.permission() as i32,
+            notice      : info.notice().map(ToString::to_string),
+            announce    : info.announce(),
+            members,
+            _members_loader: None,
+            members_epoch: 0,
+        }
     }
 }
 
@@ -413,7 +399,7 @@ impl PhotonChannelEditor {
         self
     }
 
-    pub(crate) fn set_name(mut self, name: String) -> Self {
+    pub(crate) fn _set_name(mut self, name: String) -> Self {
         if self.name.as_deref() != Some(name.as_str()) {
             self.name = Some(name);
             self.mark_modified();
@@ -453,7 +439,7 @@ impl PhotonChannelEditor {
         self
     }
 
-    pub(crate) fn set_revision(mut self, revision: i32) -> Self {
+    pub(crate) fn _set_revision(mut self, revision: i32) -> Self {
         if self.revision != revision {
             self.revision = revision;
             self.mark_modified();
@@ -461,7 +447,7 @@ impl PhotonChannelEditor {
         self
     }
 
-    pub(crate) fn set_updated_at(mut self, updated_at: i64) -> Self {
+    pub(crate) fn _set_updated_at(mut self, updated_at: i64) -> Self {
         if self.updated_at != updated_at {
             self.updated_at = updated_at;
             self.modified = true;

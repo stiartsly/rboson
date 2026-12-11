@@ -34,7 +34,6 @@ use crate::{
     contact::{Contact, ContactType},
     ContactEditorHandler,
     ContactHandler,
-    errors::{AuthenticationError, EncodingError}
 };
 use super::{
     ChannelInfo,
@@ -131,31 +130,6 @@ impl PhotonContact {
         }
     }
 
-    pub(crate) fn from_channel_info(ci: &ChannelInfo) -> Self {
-        Self {
-            id: *ci.channel_id(),
-            contact_type: ContactType::Channel as i32,
-            session_key: ci.session_key().map(ToOwned::to_owned),
-            name: ci.name().map(ToString::to_string),
-            remark: None,
-            tags: None,
-            muted: false,
-            blocked: false,
-            created_at: ci.created_at(),
-            updated_at: ci.updated_at(),
-            revision: 0,
-            channel: None,
-        }
-    }
-
-    pub(crate) fn from_channel(channel: &dyn crate::ChannelHandler) -> Self {
-        let any: &dyn Any = channel;
-        if let Some(channel) = any.downcast_ref::<crate::internal::PhotonChannel>() {
-            return channel.contact().clone();
-        }
-        Self::new(*channel.id(), ContactType::Channel, channel.created())
-    }
-
     pub(crate) fn session_key(&self) -> Option<&[u8]> {
         self.session_key.as_deref()
     }
@@ -166,22 +140,6 @@ impl PhotonContact {
 
     pub(crate) fn set_name(&mut self, name: Option<String>) {
         self.name = name;
-    }
-
-    pub(crate) fn set_remark(&mut self, remark: Option<String>) {
-        self.remark = remark;
-    }
-
-    pub(crate) fn set_tags(&mut self, tags: Option<String>) {
-        self.tags = tags;
-    }
-
-    pub(crate) fn set_muted(&mut self, muted: bool) {
-        self.muted = muted;
-    }
-
-    pub(crate) fn set_blocked(&mut self, blocked: bool) {
-        self.blocked = blocked;
     }
 
     pub(crate) fn set_revision(&mut self, revision: i32) {
@@ -292,6 +250,25 @@ impl From<Contact> for PhotonContact {
     }
 }
 
+impl From<&ChannelInfo> for PhotonContact {
+    fn from(ci: &ChannelInfo) -> Self {
+        Self {
+            id: *ci.channel_id(),
+            contact_type: ContactType::Channel as i32,
+            session_key: ci.session_key().map(ToOwned::to_owned),
+            name: ci.name().map(ToString::to_string),
+            remark: None,
+            tags: None,
+            muted: false,
+            blocked: false,
+            created_at: ci.created_at(),
+            updated_at: ci.updated_at(),
+            revision: 0,
+            channel: None,
+        }
+    }
+}
+
 pub(crate) struct PhotonContactEditor {
     session_key: Option<Vec<u8>>,
     name: Option<String>,
@@ -331,45 +308,10 @@ impl PhotonContactEditor {
         self
     }
 
+    #[cfg(test)]
     pub(crate) fn set_name(&mut self, name: Option<String>) -> &mut Self {
         if self.name != name {
             self.name = name;
-            self.modified = true;
-            self.updated_at = boson_api::as_ms!(SystemTime::now()) as i64;
-        }
-        self
-    }
-
-    pub(crate) fn set_remark_option(&mut self, remark: Option<String>) -> &mut Self {
-        if self.remark != remark {
-            self.remark = remark;
-            self.modified = true;
-            self.updated_at = boson_api::as_ms!(SystemTime::now()) as i64;
-        }
-        self
-    }
-
-    pub(crate) fn set_tags_option(&mut self, tags: Option<String>) -> &mut Self {
-        if self.tags != tags {
-            self.tags = tags;
-            self.modified = true;
-            self.updated_at = boson_api::as_ms!(SystemTime::now()) as i64;
-        }
-        self
-    }
-
-    pub(crate) fn set_muted(&mut self, muted: bool) -> &mut Self {
-        if self.muted != muted {
-            self.muted = muted;
-            self.modified = true;
-            self.updated_at = boson_api::as_ms!(SystemTime::now()) as i64;
-        }
-        self
-    }
-
-    pub(crate) fn set_blocked(&mut self, blocked: bool) -> &mut Self {
-        if self.blocked != blocked {
-            self.blocked = blocked;
             self.modified = true;
             self.updated_at = boson_api::as_ms!(SystemTime::now()) as i64;
         }
@@ -393,6 +335,7 @@ impl PhotonContactEditor {
     }
 
     pub(crate) fn patch(&mut self) -> &mut Self {
+        // TODO:
         self
     }
 
@@ -416,11 +359,19 @@ impl PhotonContactEditor {
 
 impl ContactEditorHandler for PhotonContactEditor {
     fn set_remark(&mut self, remark: String) {
-        self.set_remark_option(Some(remark));
+        if self.remark.as_deref() != Some(remark.as_str()) {
+            self.remark = Some(remark);
+            self.modified = true;
+            self.updated_at = boson_api::as_ms!(SystemTime::now()) as i64;
+        }
     }
 
     fn set_tags(&mut self, tags: String) {
-        self.set_tags_option(Some(tags));
+        if self.tags.as_deref() != Some(tags.as_str()) {
+            self.tags = Some(tags);
+            self.modified = true;
+            self.updated_at = boson_api::as_ms!(SystemTime::now()) as i64;
+        }
     }
 
     fn set_muted(&mut self, muted: bool) {

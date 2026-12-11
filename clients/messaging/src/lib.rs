@@ -26,6 +26,7 @@ pub(crate) mod internal;
 pub(crate) mod database;
 
 pub mod client;
+pub(crate) mod client_listeners;
 pub mod options;
 pub mod errors;
 pub mod messaging_client;

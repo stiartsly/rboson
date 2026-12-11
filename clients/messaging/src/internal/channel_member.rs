@@ -61,9 +61,11 @@ impl ChannelMemberHandler for PhotonChannelMember {
     fn joined(&self) -> SystemTime {
         boson_api::from_ms!(self.joined)
     }
+}
 
-    fn clone_box(&self) -> Box<dyn crate::ChannelMemberHandler> {
-        Box::new(self.clone())
+impl Into<Box<dyn ChannelMemberHandler>> for PhotonChannelMember {
+    fn into(self) -> Box<dyn ChannelMemberHandler> {
+        Box::new(self)
     }
 }
 

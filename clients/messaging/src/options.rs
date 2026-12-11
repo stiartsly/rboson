@@ -351,8 +351,6 @@ impl Drop for OptionsBuilder {
     }
 }
 
-
-
 pub struct Options {
     peer_id: Id,
     peer_endpoint: url::Url,
@@ -381,7 +379,6 @@ pub struct Options {
     session_listener: Arc<dyn SessionListener>,
     friend_request_listener: Arc<dyn FriendRequestListener>,
 }
-
 
 impl Options {
     pub fn builder() -> OptionsBuilder {

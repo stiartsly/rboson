@@ -71,6 +71,7 @@ mod director {
 #[cfg(test)]
 mod messaging {
     mod client;
+    mod friend_request;
     mod message_builder;
     mod options;
 }

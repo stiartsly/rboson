@@ -105,7 +105,7 @@ pub(super) fn handle(
         }
         Event::RemoveMessageList(Body(ids, promise)) => {
             respond(pending, promise, async move {
-                rpc.remove_messages_by_ids(&ids).await
+                rpc.remove_messages(&ids).await
             });
         }
         Event::RemoveMessagesByConversation(Body(id, promise)) => {

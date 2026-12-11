@@ -68,10 +68,9 @@ pub(crate) use {
     photon_friend::PhotonFriend,
     photon_friend_request::PhotonFriendRequest,
 
-    connection_listener::ClientConnectionListener,
     message_builder::ClientMessageBuilder,
 
-    session_context::SessionContext,
+    session_context::{SessionContext, SessionContextFactory},
     message_originated::MessageOriginated,
     serde as serde_utils,
     topic::Topic,

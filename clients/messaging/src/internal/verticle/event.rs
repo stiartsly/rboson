@@ -21,7 +21,6 @@
 use std::collections::HashMap;
 use boson_api::Id;
 use crate::{
-    contact::Contact,
     InviteTicket,
     message::Message,
     SessionInfo,
@@ -63,7 +62,7 @@ pub(crate) enum Event {
 
     ContentMessage(Body<(Id, HashMap<String, serde_json::Value>, Vec<u8>, bool), Message>),
     RegisterFriendSession(Body<(Id, Vec<u8>, Option<String>), ()>),
-    BlockUser(Body<Id, Contact>),
+    BlockUser(Body<Id, PhotonContact>),
 
     CreateChannel(Body<NewChannelInfo, PhotonChannel>),
     RemoveChannel(Body<Id, ()>),

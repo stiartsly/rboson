@@ -20,7 +20,7 @@
 
 use std::{
     cell::{Cell, RefCell},
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     rc::Rc,
     sync::{Arc, Mutex},
     sync::atomic::AtomicI64,
@@ -36,19 +36,13 @@ use boson_api::{
     Identity,
 };
 use crate::{
-    contact::ContactType,
     options::Options,
-    ChannelListener,
     ContactHandler,
-    ConnectionListener,
-    ContactListener,
-    FriendRequestListener,
     FriendRequestHandler,
-    MessageListener,
-    SessionListener,
 };
+use crate::client_listeners::ClientListeners;
 use crate::internal::{
-    SessionContext,
+    SessionContextFactory,
     MessagingRepository,
     verticle::VerticleOptions,
 };
@@ -75,23 +69,19 @@ pub(crate) struct RpcServer {
     pub(super) contacts_revision: Cell<i32>,
     pub(super) contact_sync_needed: Cell<bool>,
 
-    pub(super) user_identity:   CryptoIdentity,
+    pub(super) user_identity:   Arc<CryptoIdentity>,
     pub(super) device_identity: CryptoIdentity,
     pub(crate) service_context: Rc<RefCell<CryptoContext>>,
     pub(crate) self_context:    Rc<RefCell<CryptoContext>>,
 
-    pub(super) session_contexts: Arc<Mutex<HashMap<Id, SessionContext>>>,
+    pub(super) session_context_factory: Rc<SessionContextFactory>,
     pub(super) blocked_contacts: Arc<Mutex<HashSet<Id>>>,
 
     pub(super) repository: RefCell<MessagingRepository>,
 
-    pub(super) connection_listener: Arc<dyn ConnectionListener>,
-    pub(super) message_listener: Arc<dyn MessageListener>,
-    pub(super) channel_listener: Arc<dyn ChannelListener>,
-    pub(super) contact_listener: Arc<dyn ContactListener>,
-    pub(super) session_listener: Arc<dyn SessionListener>,
-    pub(super) friend_request_listener: Arc<dyn FriendRequestListener>,
+    pub(super) listeners: Arc<ClientListeners>,
 }
+
 impl RpcServer {
     pub(crate) fn new(options: VerticleOptions) -> Result<Rc<Self>> {
         let user_key = options.options.user_key().clone();
@@ -108,7 +98,12 @@ impl RpcServer {
             device_identity.create_crypto_context(peer_id)?
         ));
 
-        let repository = RefCell::new(MessagingRepository::new(Arc::new(user_identity.clone())));
+        let user_identity = Arc::new(user_identity);
+        let session_context_factory = Rc::new(SessionContextFactory::new(
+            user_identity.clone(),
+            self_context.clone(),
+        ));
+        let repository = RefCell::new(MessagingRepository::new());
 
         Ok(Rc::new(Self {
             options: options.options,
@@ -133,21 +128,15 @@ impl RpcServer {
             self_context,
             service_context,
 
-            session_contexts: Arc::new(Mutex::new(HashMap::new())),
+            session_context_factory,
             blocked_contacts: Arc::new(Mutex::new(HashSet::new())),
 
             repository,
 
-            connection_listener: options.connection_listener.clone(),
-            message_listener: options.message_listener.clone(),
-            channel_listener: options.channel_listener.clone(),
-            contact_listener: options.contact_listener.clone(),
-            session_listener: options.session_listener.clone(),
-            friend_request_listener: options.friend_request_listener.clone(),
+            listeners: options.listeners,
         }))
     }
 
-    /// Builds the cached session context for a contact or channel.
     /// Connects the transport. Idempotent while already running.
     pub(crate) async fn start(self: &Rc<Self>) -> Result<()> {
         let _lifecycle = self.lifecycle.lock().await;
@@ -169,7 +158,7 @@ impl RpcServer {
         let revision = self.contacts_revision.get();
         self
             .connect(revision, move || {
-                session.notify_connection(|listener| listener.on_connecting());
+                session.listeners.on_connecting();
             })
             .await?;
         self.reconnect_at.set(None);
@@ -205,7 +194,7 @@ impl RpcServer {
         let result = self.disconnect().await;
 
         if self.connected.replace(false) {
-            self.notify_connection(|l| l.on_disconnected());
+            self.listeners.on_disconnected();
         }
         info!("Messaging session stopped");
         result
@@ -220,26 +209,12 @@ impl RpcServer {
             )
         };
 
-        let mut sessions = HashMap::new();
         let mut blocked = HashSet::new();
         for stored in stored_contacts {
-            if let Some(key) = stored.session_key() {
-                let key = self.user_identity.decrypt_into(self.user_id(), key)?;
-                let identity = CryptoIdentity::try_from(key.as_slice())?;
-                sessions.insert(
-                    stored.id,
-                    self.session_context(
-                        stored.id,
-                        identity,
-                        stored.contact_type == ContactType::Channel as i32,
-                    ),
-                );
-            }
             if stored.is_blocked() {
                 blocked.insert(stored.id);
             }
         }
-        *self.session_contexts.lock().unwrap() = sessions;
         *self.blocked_contacts.lock().unwrap() = blocked;
         self.contacts_revision.set(revision);
         Ok(())

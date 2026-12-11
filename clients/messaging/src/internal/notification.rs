@@ -45,6 +45,8 @@ pub(crate) enum Body {
     SessionNew(SessionInfo),
     #[serde(rename = "cs")]
     ContactSync(ContactSync),
+    #[serde(rename = "dr")]
+    MessageDeliveryReceipt,
     #[serde(rename = "cc")]
     ChannelCreate(ChannelInfo),
     #[serde(rename = "cd")]

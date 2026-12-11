@@ -82,7 +82,7 @@ pub(crate) struct PhotonMessage {
 impl PhotonMessage {
     pub(crate) const VERSION: i32 = 2;
 
-    pub(crate) fn outgoing(
+    pub(crate) fn bytes(
         id: Id,
         recipient: Id,
         message_type: MessageType,
@@ -112,7 +112,7 @@ impl PhotonMessage {
         content: PhotonContent,
     ) -> Self {
         let encoded = content.serialize();
-        let mut message = Self::outgoing(
+        let mut message = Self::bytes(
             id,
             recipient,
             MessageType::Content,
@@ -225,7 +225,7 @@ impl PhotonMessage {
     }
 
     pub(crate) fn serialize(&self) -> Vec<u8> {
-        serde_cbor::to_vec(self).expect("Serializing user PhotonMessage failed")
+        serde_cbor::to_vec(self).expect("Serializing PhotonMessage failed")
     }
 }
 
@@ -290,6 +290,12 @@ impl MessageHandler for PhotonMessage {
 
     fn clone_box(&self) -> Box<dyn MessageHandler> {
         Box::new(self.clone())
+    }
+}
+
+impl Into<Box<dyn MessageHandler>> for PhotonMessage {
+    fn into(self) -> Box<dyn MessageHandler> {
+        Box::new(self)
     }
 }
 

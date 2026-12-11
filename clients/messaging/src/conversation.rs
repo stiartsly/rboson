@@ -18,14 +18,17 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-use std::time::SystemTime;
+use std::{
+    any::Any,
+    time::SystemTime,
+};
 
 use boson_api::{Result, Id};
 use crate::contact::Contact;
 
 /// A conversation between the local user and another party (person or channel).
 ///
-pub trait ConversationHandler: Send + Sync {
+pub trait ConversationHandler: Send + Sync + Any {
     /// The unique identifier of this conversation (same as the participant's `Id`).
     fn id(&self) -> &Id;
 

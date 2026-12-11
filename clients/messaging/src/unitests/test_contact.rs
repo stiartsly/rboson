@@ -32,17 +32,15 @@ fn new_contact(kind: u8, revision: i32) -> PhotonContact {
         2 => ContactType::Channel,
         _ => panic!("Unknown contact type"),
     };
-    let contact = PhotonContact::new(Id::random(), contact_type, 100)
-        .edit()
-        .set_name(Some("Alice".into()))
-        .set_remark(Some("friend".into()))
-        .set_tags(Some("test".into()))
-        .set_muted(true)
-        .set_blocked(true)
-        .set_updated_at(200)
-        .set_revision(revision - 1)
-        .build();
-    PhotonContact::from_contact(&contact)
+    let mut editor = PhotonContact::new(Id::random(), contact_type, 100).edit_contact();
+    editor.set_name(Some("Alice".into()));
+    editor.set_remark_option(Some("friend".into()));
+    editor.set_tags_option(Some("test".into()));
+    editor.set_muted(true);
+    editor.set_blocked(true);
+    editor.set_updated_at(200);
+    editor.set_revision(revision - 1);
+    editor.build()
 }
 
 #[test]
@@ -68,11 +66,11 @@ fn test_serde() {
 #[test]
 fn test_contact_editor() {
     let contact = new_contact(1, 0);
-    let editor = contact.edit();
-    let editor = editor.set_remark(Some("updated".into()));
-    let editor = editor.set_tags(None);
-    let editor = editor.set_muted(false);
-    let editor = editor.set_blocked(false);
+    let mut editor = contact.edit_contact();
+    editor.set_remark_option(Some("updated".into()));
+    editor.set_tags_option(None);
+    editor.set_muted(false);
+    editor.set_blocked(false);
     let edited = editor.build();
 
     assert_eq!(edited.id(), contact.id());
@@ -80,11 +78,11 @@ fn test_contact_editor() {
     assert_eq!(edited.tags(), None);
     assert!(!edited.is_muted());
     assert!(!edited.is_blocked());
-    assert_eq!(edited.revision(), 1);
+    assert_eq!(edited.revision(), contact.revision());
 
     assert_eq!(contact.remark(), Some("friend"));
     assert_eq!(contact.tags(), Some("test"));
     assert!(contact.is_muted());
     assert!(contact.is_blocked());
-    assert_eq!(contact.revision(), 0);
+    assert_eq!(contact.revision(), -1);
 }

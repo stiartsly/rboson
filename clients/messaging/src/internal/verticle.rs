@@ -39,13 +39,8 @@ use boson_api::errors::{
     StateError,
 };
 use crate::{
-    ChannelListener,
-    ConnectionListener,
-    ContactListener,
-    FriendRequestListener,
-    MessageListener,
-    SessionListener,
     options::Options,
+    client_listeners::ClientListeners,
 };
 
 pub(crate) use client::VerticleClient;
@@ -56,13 +51,7 @@ pub(crate) use promise::Promise;
 /// Everything needed to construct the messaging engine on its thread.
 pub(crate) struct VerticleOptions {
     pub(crate) options: Arc<Options>,
-
-    pub(crate) connection_listener: Arc<dyn ConnectionListener>,
-    pub(crate) message_listener: Arc<dyn MessageListener>,
-    pub(crate) channel_listener: Arc<dyn ChannelListener>,
-    pub(crate) contact_listener: Arc<dyn ContactListener>,
-    pub(crate) session_listener: Arc<dyn SessionListener>,
-    pub(crate) friend_request_listener: Arc<dyn FriendRequestListener>,
+    pub(crate) listeners: Arc<ClientListeners>,
 }
 
 pub(crate) async fn deploy(options: VerticleOptions) -> Result<VerticleClient> {

@@ -29,7 +29,6 @@ use boson_api::{
 };
 use crate::{
     channel::{Permission, Role, Channel},
-    contact::Contact,
     invite_ticket::InviteTicket,
     Message,
     FriendRequestHandler,
@@ -244,7 +243,7 @@ impl VerticleClient {
         }).await
     }
 
-    pub(crate) async fn block_user(&self, user_id: Id) -> Result<Contact> {
+    pub(crate) async fn block_user(&self, user_id: Id) -> Result<PhotonContact> {
         self.call(|promise| {
             Event::BlockUser(Body(user_id, promise))
         }).await

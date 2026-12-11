@@ -18,8 +18,13 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+use std::{
+    future::Future,
+    pin::Pin,
+    rc::Rc,
+};
+use log::{debug, error, info, warn, trace};
 use tokio::time::{Instant, Duration};
-use log::trace;
 use rumqttc::{
     Event as MqttEvent,
     Incoming,
@@ -31,31 +36,18 @@ pub(crate) use futures::{
     FutureExt,
 };
 
-
-use std::{
-    future::Future,
-    pin::Pin,
-    rc::Rc,
-};
-use log::{debug, error, info, warn};
-
 use boson_api::{
     Result,
     errors::StateError,
     Identity,
 };
-
 use crate::{
     errors::EncodingError,
 };
-
-
 use crate::internal::{
     PhotonMessage,
     Topic,
 };
-
-
 use super::{
     RpcServer,
     MESSAGE_VERSION
@@ -132,7 +124,7 @@ impl RpcServer {
             conack.session_present
         );
         if !self.connected.replace(true) {
-            self.connection_listener.as_ref().on_connected();
+            self.listeners.on_connected();
         }
 
         debug!(
@@ -179,7 +171,7 @@ impl RpcServer {
         }
 
         if !self.connected.replace(true) {
-            self.connection_listener.as_ref().on_connected();
+            self.listeners.on_connected();
         }
     }
 
@@ -263,7 +255,7 @@ impl RpcServer {
         self.pending_calls.clear(&reason);
 
         if self.connected.replace(false) {
-            self.connection_listener.as_ref().on_disconnected();
+            self.listeners.on_disconnected();
         }
         if !self.running.get() {
             return;

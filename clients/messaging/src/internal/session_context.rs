@@ -19,19 +19,82 @@
 // SOFTWARE.
 
 use std::{
+    cell::RefCell,
     collections::hash_map::Entry,
     collections::HashMap,
+    rc::Rc,
     sync::Arc,
 };
 
 use boson_api::{
     CryptoContext,
-    errors::ArgumentError,
+    errors::{ArgumentError, StateError},
     CryptoIdentity,
     Id,
     Identity,
     Result,
 };
+use crate::{
+    contact::ContactType,
+};
+use super::PhotonContact;
+
+/// Creates a [`SessionContext`] from a contact's encrypted session key.
+///
+/// Mirrors the Java `PhotonMessagingClient.sessionContextFactory` and is owned
+/// by [`RpcServer`](crate::internal::transport::RpcServer).
+pub(crate) struct SessionContextFactory {
+    user_identity: Arc<CryptoIdentity>,
+    self_context: Rc<RefCell<CryptoContext>>,
+}
+
+impl SessionContextFactory {
+    pub(crate) fn new(
+        user_identity: Arc<CryptoIdentity>,
+        self_context: Rc<RefCell<CryptoContext>>,
+    ) -> Self {
+        Self {
+            user_identity,
+            self_context,
+        }
+    }
+
+    pub(crate) fn create(&self, contact: &PhotonContact) -> Result<SessionContext> {
+        let encrypted = contact.session_key().ok_or_else(|| {
+            StateError::new("Contact session key is missing")
+        })?;
+        if contact.contact_type == ContactType::Auto as i32 {
+            return Err(StateError::new("Auto contact has no session").into());
+        }
+
+        let session_key = {
+            let self_context = self.self_context.borrow();
+            self_context.reset_nonce();
+            self_context.decrypt_into(encrypted)
+                .map_err(|error| StateError::new(
+                    format!("Failed to decrypt contact session key: {error}")
+                ))?
+        };
+        let session_identity = Arc::new(CryptoIdentity::try_from(session_key.as_slice())
+            .map_err(|error| StateError::new(
+                format!("Invalid contact session key: {error}")
+            ))?);
+
+        if contact.contact_type == ContactType::Channel as i32 {
+            Ok(SessionContext::for_channel(
+                contact.id,
+                self.user_identity.clone(),
+                session_identity,
+            ))
+        } else {
+            Ok(SessionContext::for_user(
+                contact.id,
+                self.user_identity.clone(),
+                session_identity,
+            ))
+        }
+    }
+}
 
 /// Distinguishes one-to-one sessions from channel sessions, which keep a
 /// separate crypto context per sending member.

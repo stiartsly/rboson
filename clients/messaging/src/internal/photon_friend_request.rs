@@ -18,7 +18,11 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-use std::time::{Duration, SystemTime};
+
+use std::{
+    any::Any,
+    time::{Duration, SystemTime}
+};
 
 use boson_api::Id;
 use crate::{
@@ -26,8 +30,10 @@ use crate::{
     FriendRequestHandler,
 };
 
+const EXPIRATION: i64 = Duration::from_secs(60 * 60 * 24 * 7).as_millis() as i64; // 1 week
+
 #[derive(Debug, Clone)]
-pub struct PhotonFriendRequest {
+pub(crate) struct PhotonFriendRequest {
     user_id     : Id,
     initiator_id: Id,
     hello       : Option<String>,
@@ -39,26 +45,27 @@ pub struct PhotonFriendRequest {
 }
 
 impl PhotonFriendRequest {
-    const EXPIRATION: Duration = Duration::from_secs(60 * 60 * 24 * 7); // 1 week
-
     pub(crate) fn new(
         user_id: Id,
         initiator_id: Id,
-        hello: Option<String>,
+        hello: Option<&str>,
         created_at: i64,
+        updated_at: Option<i64>,
     ) -> Self {
+        let updated_at = updated_at.unwrap_or(created_at);
+        let created_at = not_in_the_future(created_at, updated_at);
         Self {
             user_id,
             initiator_id,
-            hello,
+            hello: hello.map(Into::into),
             accepted: false,
             created_at,
             accepted_at: None,
-            updated_at: created_at,
+            updated_at,
         }
     }
 
-    pub(crate) fn restore(
+    pub(crate) fn from_record(
         user_id: Id,
         initiator_id: Id,
         hello: Option<String>,
@@ -67,6 +74,8 @@ impl PhotonFriendRequest {
         accepted_at: Option<i64>,
         updated_at: i64,
     ) -> Self {
+        let updated_at = if updated_at != 0 { updated_at } else { created_at };
+        let created_at = not_in_the_future(created_at, updated_at);
         Self {
             user_id,
             initiator_id,
@@ -74,30 +83,13 @@ impl PhotonFriendRequest {
             accepted,
             created_at,
             accepted_at,
-            updated_at: if updated_at != 0 { updated_at } else { created_at },
+            updated_at,
         }
     }
 
-    pub(crate) fn received(
-        user_id: Id,
-        initiator_id: Id,
-        hello: Option<String>,
-        sent_at: i64,
-        updated_at: i64,
-    ) -> Self {
-        Self {
-            user_id,
-            initiator_id,
-            hello,
-            accepted: false,
-            created_at: sent_at.min(updated_at),
-            accepted_at: None,
-            updated_at: updated_at,
-        }
-    }
-
-    pub(crate) fn not_in_the_future(time: i64, now: i64) -> i64 {
-        time.min(now)
+    pub(crate) fn accept_now(&mut self) {
+        let now = boson_api::as_ms!(SystemTime::now()) as i64;
+        self.accept(now);
     }
 
     pub(crate) fn accept(&mut self, timestamp: i64) {
@@ -106,11 +98,19 @@ impl PhotonFriendRequest {
         self.updated_at = timestamp;
     }
 
+    pub(crate) fn is_expired_on_accept(&self, timestamp: i64) -> bool {
+        let now = boson_api::as_ms!(SystemTime::now()) as i64;
+        self.is_expired_ms(not_in_the_future(
+            timestamp,
+            now,
+        ))
+    }
+
     pub(crate) fn is_expired_ms(&self, timestamp: i64) -> bool {
         if self.accepted {
             return false;
         }
-        timestamp.saturating_sub(self.created_at) >= Self::EXPIRATION.as_millis() as i64
+        timestamp.saturating_sub(self.created_at) >= EXPIRATION
     }
 
     pub(crate) fn created_ms(&self) -> i64 {
@@ -170,8 +170,15 @@ impl Into<FriendRequest> for PhotonFriendRequest {
     }
 }
 
-impl Into<FriendRequest> for Box<PhotonFriendRequest> {
-    fn into(self) -> FriendRequest {
-        self
+impl From<FriendRequest> for PhotonFriendRequest {
+    fn from(value: FriendRequest) -> Self {
+        let value: Box<dyn Any> = value;
+        *value
+            .downcast::<Self>()
+            .expect("not a PhotonFriendRequest object")
     }
+}
+
+fn not_in_the_future(time: i64, now: i64) -> i64 {
+    time.min(now)
 }

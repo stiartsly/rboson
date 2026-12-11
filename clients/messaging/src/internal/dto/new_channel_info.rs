@@ -75,8 +75,10 @@ impl NewChannelInfo {
         }
     }
 
-    pub(crate) fn updated_encrypted_key(&mut self, encrypted_key: Vec<u8>) {
-        self.session_key = encrypted_key;
+    pub(crate) fn revised(&self, encrypted_key: Vec<u8>) -> Self {
+        let mut revised = self.clone();
+        revised.session_key = encrypted_key;
+        revised
     }
 
     pub(crate) fn session_key(&self) -> &[u8] {

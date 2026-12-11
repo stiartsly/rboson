@@ -18,14 +18,17 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-use std::time::SystemTime;
+use std::{
+    any::Any,
+    time::SystemTime,
+};
 use boson_api::Id;
 
 // Represents a friend request in the messaging system.
 // A friend request captures the negotiation between two users to establish
 // a friendship, including the initiator, any greeting message, and its status.
 
-pub trait FriendRequestHandler {
+pub trait FriendRequestHandler: Send + Sync + Any {
     /// Returns the identifier of the user involved in the friend request (the other side).
     fn user_id(&self) -> &Id;
 

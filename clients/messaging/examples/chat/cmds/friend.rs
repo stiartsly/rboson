@@ -196,8 +196,8 @@ async fn show_info(client: &Arc<Client>, user_idstr: &str) {
         println!("Muted:        {}", contact.is_muted());
         println!("Blocked:      {}", contact.is_blocked());
         println!("Revision:     {}", contact.revision());
-        println!("Created At:   {}", contact.created_at());
-        println!("Updated At:   {}", contact.updated_at());
+        println!("Created At:   {}", contact.created());
+        println!("Updated At:   {}", contact.updated());
         return;
     }
 

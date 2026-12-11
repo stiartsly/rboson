@@ -79,7 +79,6 @@ impl ClientMessageBuilder {
     }
 }
 
-
 impl MessageBuilderHandler for ClientMessageBuilder {
     fn with_content_type(mut self: Box<Self>, content_type: &str) -> Box<dyn MessageBuilderHandler> {
         self.content_type = Some(content_type.to_string());

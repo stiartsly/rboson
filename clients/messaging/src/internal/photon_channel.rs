@@ -21,6 +21,8 @@
 use std::{
     collections::HashMap,
     sync::Arc,
+    any::Any,
+    time::SystemTime,
 };
 
 use serde::{Serialize, Deserialize};
@@ -28,11 +30,12 @@ use serde::{Serialize, Deserialize};
 use boson_api::{
     utils,
     Id,
+    Identity,
     Result,
     errors::StateError,
 };
 use crate::{
-    channel::Permission,
+    channel::{Channel, Permission},
     contact::ContactType,
     internal::OpaqueContact,
     ChannelMember,
@@ -115,13 +118,13 @@ impl PhotonChannel {
         }
     }
 
-    pub(crate) fn from(info: &ChannelInfo, session_key: Option<Vec<u8>>) -> Self {
+    pub(crate) fn from_channel_info(info: ChannelInfo) -> Self {
         let mut members = HashMap::new();
         for member in info.members() {
             members.insert(*member.id(), member.clone());
         }
         Self {
-            contact     : PhotonContact::from(info, session_key),
+            contact     : PhotonContact::from_channel_info(&info),
             owner       : *info.owner_id(),
             permission  : info.permission() as i32,
             notice      : info.notice().map(ToString::to_string),
@@ -136,16 +139,14 @@ impl PhotonChannel {
         &self.contact
     }
 
+    pub(crate) fn set_revision(&mut self, revision: i32) {
+        self.contact.revision = revision;
+    }
+
     pub(crate) fn has_session_key(&self) -> bool {
         self.contact.session_key().is_some()
     }
 
-    /// The channel's session key, self-encrypted for this user.
-    ///
-    /// A channel invariantly carries a session key once it has been created or
-    /// joined; unlike [`PhotonContact::session_key`], this panics instead of
-    /// returning `None` if it is missing, mirroring the Java port's
-    /// `PhotonChannel.getSessionKey()`.
     pub(crate) fn session_key(&self) -> &[u8] {
         self.contact
             .session_key()
@@ -187,8 +188,14 @@ impl PhotonChannel {
         self.members_epoch += 1;
     }
 
-    pub(crate) fn to_opaque(&self, data: Vec<u8>) -> OpaqueContact {
-        self.contact.to_opaque(data)
+    pub(crate) fn to_opaque(&self, identity: &boson_api::CryptoIdentity) -> Result<OpaqueContact> {
+        let encoded = self.serialize();
+        let encrypted = identity.encrypt_into(identity.id(), &encoded)?;
+        Ok(OpaqueContact::new(
+            self.contact.id,
+            self.contact.revision,
+            encrypted,
+        ))
     }
 
     pub(crate) fn serialize(&self) -> Vec<u8> {
@@ -196,7 +203,7 @@ impl PhotonChannel {
     }
 
     pub(crate) fn edit_channel(&self) -> PhotonChannelEditor {
-        PhotonChannelEditor(self.clone())
+        PhotonChannelEditor::new(self.clone())
     }
 }
 
@@ -209,18 +216,6 @@ impl PartialEq for PhotonChannel {
         self.announce == other.announce &&
         self.members == other.members &&
         self.contact == other.contact
-    }
-}
-
-impl From<PhotonChannel> for Box<dyn ChannelHandler> {
-    fn from(channel: PhotonChannel) -> Self {
-        Box::new(channel)
-    }
-}
-
-impl From<Box<PhotonChannel>> for Box<dyn ChannelHandler> {
-    fn from(channel: Box<PhotonChannel>) -> Self {
-        channel
     }
 }
 
@@ -256,6 +251,21 @@ impl TryFrom<&crate::channel::Channel> for PhotonChannel {
     }
 }
 
+impl Into<Channel> for PhotonChannel {
+    fn into(self) -> Channel {
+        Box::new(self)
+    }
+}
+
+impl From<Channel> for PhotonChannel {
+    fn from(value: Channel) -> Self {
+        let value: Box<dyn Any> = value;
+        *value
+            .downcast::<Self>()
+            .expect("not a PhotonChannel object")
+    }
+}
+
 impl ContactHandler for PhotonChannel {
     fn id(&self) -> &Id {
         self.contact.id()
@@ -285,32 +295,20 @@ impl ContactHandler for PhotonChannel {
         self.contact.is_blocked()
     }
 
-    fn created_at(&self) -> i64 {
-        self.contact.created_at()
+    fn created(&self) -> i64 {
+        self.contact.created()
     }
 
-    fn updated_at(&self) -> i64 {
-        self.contact.updated_at()
+    fn updated(&self) -> i64 {
+        self.contact.updated()
     }
 
     fn revision(&self) -> i32 {
         self.contact.revision()
     }
 
-    fn session_key(&self) -> Option<&[u8]> {
-        self.contact.session_key()
-    }
-
     fn edit(&self) -> Box<dyn ContactEditorHandler> {
-        self.contact.edit()
-    }
-
-    fn clone_box(&self) -> Box<dyn ContactHandler> {
-        Box::new(self.clone())
-    }
-
-    fn set_revision(&mut self, revision: i32) {
-        self.contact.set_revision(revision);
+        Box::new(PhotonChannelEditor::new(self.clone())) as Box<dyn ContactEditorHandler>
     }
 }
 
@@ -354,125 +352,120 @@ impl ChannelHandler for PhotonChannel {
             .map(|m| Box::new(m) as Box<dyn ChannelMemberHandler>)
     }
 
-    fn edit_channel(&self) -> Box<dyn ChannelEditorHandler> {
-        Box::new(PhotonChannelEditor(self.clone())) as Box<dyn ChannelEditorHandler>
-    }
-
-    fn clone_box(&self) -> Box<dyn ChannelHandler> {
-        Box::new(self.clone())
+    fn edit(&self) -> Box<dyn ChannelEditorHandler> {
+        Box::new(PhotonChannelEditor::new(self.clone())) as Box<dyn ChannelEditorHandler>
     }
 }
 
-pub struct PhotonChannelEditor(PhotonChannel);
-
-impl ChannelEditorHandler for PhotonChannelEditor {
-    fn set_permission(mut self: Box<Self>, permission: Permission) -> Box<dyn ChannelEditorHandler> {
-        self.0.permission = permission as i32;
-        self
-    }
-
-    fn set_name(mut self: Box<Self>, name: String) -> Box<dyn ChannelEditorHandler> {
-        self.0.contact.set_name(Some(name));
-        self
-    }
-
-    fn set_notice(mut self: Box<Self>, notice: Option<String>) -> Box<dyn ChannelEditorHandler> {
-        self.0.notice = notice;
-        self
-    }
-
-    fn set_announce(mut self: Box<Self>, announce: bool) -> Box<dyn ChannelEditorHandler> {
-        self.0.announce = announce;
-        self
-    }
-
-    fn set_remark(mut self: Box<Self>, remark: Option<String>) -> Box<dyn ChannelEditorHandler> {
-        self.0.contact.set_remark(remark);
-        self
-    }
-
-    /// Set the user-defined tags.
-    fn set_tags(mut self: Box<Self>, tags: Option<String>) -> Box<dyn ChannelEditorHandler> {
-        self.0.contact.set_tags(tags);
-        self
-    }
-
-    /// Toggle the muted state.
-    fn set_muted(mut self: Box<Self>, muted: bool) -> Box<dyn ChannelEditorHandler> {
-        self.0.contact.set_muted(muted);
-        self
-    }
-
-    /// Toggle the blocked state.
-    fn set_blocked(mut self: Box<Self>, blocked: bool) -> Box<dyn ChannelEditorHandler> {
-        self.0.contact.set_blocked(blocked);
-        self
-    }
-
-    fn set_revision(mut self: Box<Self>, revision: i32) -> Box<dyn ChannelEditorHandler> {
-        self.0.set_revision(revision);
-        self
-    }
-
-    /// Build the updated immutable channel.
-    fn build(self: Box<Self>) -> Box<dyn ChannelHandler> {
-        Box::new(self.0) as Box<dyn ChannelHandler>
-    }
+pub struct PhotonChannelEditor {
+    origin: PhotonChannel,
+    owner: Id,
+    permission: i32,
+    name: Option<String>,
+    notice: Option<String>,
+    announce: bool,
+    remark: Option<String>,
+    tags: Option<String>,
+    muted: bool,
+    blocked: bool,
+    updated_at: i64,
+    revision: i32,
+    modified: bool,
 }
 
 impl PhotonChannelEditor {
+    pub(crate) fn new(channel: PhotonChannel) -> Self {
+        Self {
+            owner: channel.owner,
+            permission: channel.permission,
+            name: channel.contact.name.clone(),
+            notice: channel.notice.clone(),
+            announce: channel.announce,
+            remark: channel.contact.remark.clone(),
+            tags: channel.contact.tags.clone(),
+            muted: channel.contact.muted,
+            blocked: channel.contact.blocked,
+            updated_at: channel.contact.updated_at,
+            revision: channel.contact.revision,
+            origin: channel,
+            modified: false,
+        }
+    }
+
+    fn mark_modified(&mut self) {
+        self.modified = true;
+        self.updated_at = boson_api::as_ms!(SystemTime::now()) as i64;
+    }
+
     pub(crate) fn set_owner(mut self, owner: Id) -> Self {
-        self.0.owner = owner;
+        if self.owner != owner {
+            self.owner = owner;
+            self.mark_modified();
+        }
         self
     }
 
     pub(crate) fn set_permission(mut self, permission: Permission) -> Self {
-        self.0.permission = permission as i32;
+        if self.permission != permission as i32 {
+            self.permission = permission as i32;
+            self.mark_modified();
+        }
         self
     }
 
-    pub(crate) fn set_name(mut self, name: Option<String>) -> Self {
-        self.0.contact.set_name(name);
+    pub(crate) fn set_name(mut self, name: String) -> Self {
+        if self.name.as_deref() != Some(name.as_str()) {
+            self.name = Some(name);
+            self.mark_modified();
+        }
+        self
+    }
+
+    pub(crate) fn set_name_option(mut self, name: Option<String>) -> Self {
+        if self.name != name {
+            self.name = name;
+            self.mark_modified();
+        }
         self
     }
 
     pub(crate) fn set_notice(mut self, notice: Option<String>) -> Self {
-        self.0.notice = notice;
+        if self.notice != notice {
+            self.notice = notice;
+            self.mark_modified();
+        }
         self
     }
 
     pub(crate) fn set_announce(mut self, announce: bool) -> Self {
-        self.0.announce = announce;
-        self
-    }
-/*
-    pub(crate) fn set_remark(mut self, remark: Option<String>) -> Self {
-        self.0.contact.set_remark(remark);
-        self
-    }
-
-    pub(crate) fn set_tags(mut self, tags: Option<String>) -> Self {
-        self.0.contact.set_tags(tags);
+        if self.announce != announce {
+            self.announce = announce;
+            self.mark_modified();
+        }
         self
     }
 
-    pub(crate) fn set_muted(mut self, muted: bool) -> Self {
-        self.0.contact.set_muted(muted);
-        self
-    }
-
-    pub(crate) fn set_blocked(mut self, blocked: bool) -> Self {
-        self.0.contact.set_blocked(blocked);
-        self
-    }
-*/
-    pub(crate) fn set_session_key(mut self, session_key: Vec<u8>) -> Self {
-        self.0.contact.set_session_key(Some(session_key));
+    pub(crate) fn set_session_key(mut self, session_key: Option<Vec<u8>>) -> Self {
+        if self.origin.contact.session_key != session_key {
+            self.origin.contact.session_key = session_key;
+            self.mark_modified();
+        }
         self
     }
 
     pub(crate) fn set_revision(mut self, revision: i32) -> Self {
-        self.0.set_revision(revision);
+        if self.revision != revision {
+            self.revision = revision;
+            self.mark_modified();
+        }
+        self
+    }
+
+    pub(crate) fn set_updated_at(mut self, updated_at: i64) -> Self {
+        if self.updated_at != updated_at {
+            self.updated_at = updated_at;
+            self.modified = true;
+        }
         self
     }
 
@@ -481,7 +474,7 @@ impl PhotonChannelEditor {
             self = self.set_permission(permission);
         }
         if let Some(name) = changes.name() {
-            self = self.set_name(name.map(ToString::to_string));
+            self = self.set_name_option(name.map(ToString::to_string));
         }
         if let Some(notice) = changes.notice() {
             self = self.set_notice(notice.map(ToString::to_string));
@@ -492,7 +485,94 @@ impl PhotonChannelEditor {
         self
     }
 
+    fn build_inner(mut self) -> PhotonChannel {
+        if !self.modified {
+            return self.origin;
+        }
+        self.origin.owner = self.owner;
+        self.origin.permission = self.permission;
+        self.origin.notice = self.notice;
+        self.origin.announce = self.announce;
+        self.origin.contact.name = self.name;
+        self.origin.contact.remark = self.remark;
+        self.origin.contact.tags = self.tags;
+        self.origin.contact.muted = self.muted;
+        self.origin.contact.blocked = self.blocked;
+        self.origin.contact.updated_at = self.updated_at;
+        self.origin.contact.revision = self.revision;
+        self.origin
+    }
+
     pub(crate) fn build(self) -> PhotonChannel {
-        self.0
+        self.build_inner()
     }
 }
+
+impl ChannelEditorHandler for PhotonChannelEditor {
+    fn set_permission(&mut self, permission: Permission) {
+        if self.permission != permission as i32 {
+            self.permission = permission as i32;
+            self.mark_modified();
+        }
+    }
+
+    fn set_name(&mut self, name: String) {
+        if self.name.as_deref() != Some(name.as_str()) {
+            self.name = Some(name);
+            self.mark_modified();
+        }
+    }
+
+    fn set_notice(&mut self, notice: Option<String>) {
+        if self.notice != notice {
+            self.notice = notice;
+            self.mark_modified();
+        }
+    }
+
+    fn set_announce(&mut self, announce: bool) {
+        if self.announce != announce {
+            self.announce = announce;
+            self.mark_modified();
+        }
+    }
+
+    fn build(self: Box<Self>) -> Box<dyn ChannelHandler> {
+        Box::new((*self).build_inner()) as Box<dyn ChannelHandler>
+    }
+}
+
+impl ContactEditorHandler for PhotonChannelEditor {
+    fn set_remark(&mut self, remark: String) {
+        if self.remark.as_deref() != Some(remark.as_str()) {
+            self.remark = Some(remark);
+            self.mark_modified();
+        }
+    }
+
+    fn set_tags(&mut self, tags: String) {
+        if self.tags.as_deref() != Some(tags.as_str()) {
+            self.tags = Some(tags);
+            self.mark_modified();
+        }
+    }
+
+    fn set_muted(&mut self, muted: bool) {
+        if self.muted != muted {
+            self.muted = muted;
+            self.mark_modified();
+        }
+    }
+
+    fn set_blocked(&mut self, blocked: bool) {
+        if self.blocked != blocked {
+            self.blocked = blocked;
+            self.mark_modified();
+        }
+    }
+
+    fn build(self: Box<Self>) -> Box<dyn ContactHandler> {
+        Box::new((*self).build_inner()) as Box<dyn ContactHandler>
+    }
+}
+

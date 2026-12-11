@@ -24,7 +24,7 @@ use crate::internal::handshake::*;
 fn test_friend_request() {
     let tm = 42_i64;
     let hello: &str = "hello from the other side";
-    let hs = Handshake::friend_request(Some(hello.to_string()), tm);
+    let hs = Handshake::friend_request(Some(hello), tm);
 
     assert_eq!(hs.timestamp, tm);
     assert_eq!(hs.body, Body::FriendRequest(Some(hello.to_string())));

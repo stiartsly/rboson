@@ -20,8 +20,9 @@
 // SOFTWARE.
 
 use std::{
+    cell::RefCell,
     path::Path,
-    sync::{Arc, Mutex},
+    rc::Rc,
     collections::HashMap,
 };
 
@@ -29,7 +30,6 @@ use boson_api::{
     errors::{DBError, StateError},
     Id,
     Result,
-    CryptoIdentity,
 };
 use crate::{
     channel::ChannelMember,
@@ -37,7 +37,6 @@ use crate::{
     FriendRequestHandler,
     ChannelHandler,
     ChannelMemberHandler,
-    ContactHandler,
     ConversationHandler,
     MessageType,
     database::{
@@ -63,36 +62,21 @@ use crate::internal::{
     PhotonMessage,
     PhotonFriendRequest,
     PhotonChannel,
-    SessionContext,
     photon_contact::ChannelMetadata,
 };
 
 pub(crate) struct MessagingRepository {
     store: SqliteStore,
-    user_identity: Arc<CryptoIdentity>,
-    conversations: Arc<Mutex<HashMap<Id, PhotonConversation>>>,
+    conversations: HashMap<Id, Rc<RefCell<PhotonConversation>>>,
 }
 
 #[allow(unused)]
 impl MessagingRepository {
-    pub(crate) fn new(user_identity: Arc<CryptoIdentity>) -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             store: SqliteStore::new(),
-            user_identity,
-            conversations: Arc::new(Mutex::new(HashMap::new())),
+            conversations: HashMap::new(),
         }
-    }
-
-    fn session_context_for(&self, contact: &PhotonContact) -> Result<SessionContext> {
-        let session = contact
-            .session(&self.user_identity)?
-            .ok_or_else(|| StateError::new("Contact session key is missing"))?;
-        let session = Arc::new(session);
-        Ok(if contact.contact_type == ContactType::Channel as i32 {
-            SessionContext::for_channel(*contact.id(), self.user_identity.clone(), session)
-        } else {
-            SessionContext::for_user(*contact.id(), self.user_identity.clone(), session)
-        })
     }
 
     fn conversation_from_record(&self, stored: RecordConversation) -> Result<PhotonConversation> {
@@ -114,7 +98,6 @@ impl MessagingRepository {
             announce: stored.announce,
         };
         let contact: PhotonContact = contact_record.into();
-        let session_context = self.session_context_for(&contact)?;
         let message = RecordMessage {
             rid: stored.last_message_rid,
             id: stored.last_message_id,
@@ -133,7 +116,6 @@ impl MessagingRepository {
         Ok(PhotonConversation::with_message(
             contact,
             Some(PhotonMessage::try_from(message)?),
-            session_context,
         ))
     }
 
@@ -167,35 +149,31 @@ impl MessagingRepository {
 
     pub(crate) fn messages_before(
         &mut self,
-        conversation_id: &Id,
+        cid: &Id,
         until: i64,
         limit: usize,
         offset: usize,
     ) -> Result<Vec<PhotonMessage>> {
         Ok(self.store
-            .get_messages_before(conversation_id, until, limit, offset)?
+            .get_messages_before(cid, until, limit, offset)?
             .into_iter()
-            .map(|record| {
-                let message: PhotonMessage = record.into();
-                message
-            })
-            .collect())
+            .map(Into::into)
+            .collect()
+        )
     }
 
     pub(crate) fn messages_in_range(
         &mut self,
-        conversation_id: &Id,
+        cid: &Id,
         begin: i64,
         end: i64,
     ) -> Result<Vec<PhotonMessage>> {
         Ok(self.store
-            .get_messages_in_range(conversation_id, begin, end)?
+            .get_messages_in_range(cid, begin, end)?
             .into_iter()
-            .map(|record| {
-                let message: PhotonMessage = record.into();
-                message
-            })
-            .collect())
+            .map(Into::into)
+            .collect()
+        )
     }
 
     pub(crate) fn remove_message(&mut self, rid: i64) -> Result<bool> {
@@ -206,34 +184,29 @@ impl MessagingRepository {
         self.store.remove_messages(rids)
     }
 
-    pub(crate) fn remove_messages_in_conversation(&mut self, conversation_id: &Id) -> Result<bool> {
-        self.remove_messages_by_conversation(conversation_id)
-    }
-
-    pub(crate) fn remove_messages_by_conversation(&mut self, conversation_id: &Id) -> Result<bool> {
-        self.conversations.lock().unwrap().remove(conversation_id);
-        self.store.remove_messages_by_conversation(conversation_id)
-    }
-
     pub(crate) fn clear_messages(&mut self) -> Result<()> {
         self.store.clear_messages()
     }
 
+    pub(crate) fn remove_conversation(&mut self, conversation_id: &Id) -> Result<bool> {
+        let removed = self.store.remove_messages_by_conversation(conversation_id)?;
+        self.conversations.remove(conversation_id);
+        Ok(removed)
+    }
+
     pub(crate) fn load_friend_request(&mut self, user_id: &Id) -> Result<Option<PhotonFriendRequest>> {
-        Ok(
-            self.store
-                .get_friend_request(user_id)?
-                .map(Into::into)
+        Ok(self.store
+            .get_friend_request(user_id)?
+            .map(Into::into)
         )
     }
 
     pub(crate) fn load_friend_requests(&mut self) -> Result<Vec<PhotonFriendRequest>> {
-        Ok(
-            self.store
-                .get_friend_requests()?
-                .into_iter()
-                .map(Into::into)
-                .collect()
+        Ok(self.store
+            .get_friend_requests()?
+            .into_iter()
+            .map(Into::into)
+            .collect()
         )
     }
 
@@ -453,17 +426,22 @@ impl MessagingRepository {
     }
 
     pub(crate) fn put_conversation(&mut self, conversation: PhotonConversation) -> Result<()> {
-        self.conversations
-            .lock()
-            .unwrap()
-            .insert(*conversation.id(), conversation);
+        let conversation = Rc::new(RefCell::new(conversation));
+        self.cache_conversation(conversation);
         Ok(())
     }
 
-    pub(crate) fn conversations_handle(
-        &self,
-    ) -> std::sync::Arc<std::sync::Mutex<std::collections::HashMap<Id, PhotonConversation>>> {
-        self.conversations.clone()
+    pub(crate) fn cache_conversation(&mut self, conversation: Rc<RefCell<PhotonConversation>>) {
+        let id = *conversation.borrow().id();
+        self.conversations.insert(id, conversation);
+    }
+
+    pub(crate) fn remove_conversation_cache(&mut self, id: &Id) {
+        self.conversations.remove(id);
+    }
+
+    pub(crate) fn clear_conversation_cache(&mut self) {
+        self.conversations.clear();
     }
 
     pub(crate) fn channel_members(&mut self, channel_id: &Id) -> Result<Vec<ChannelMember>> {
@@ -502,29 +480,34 @@ impl MessagingRepository {
             .collect()
     }
 
-    pub(crate) fn load_conversations(&mut self) -> Result<Vec<PhotonConversation>> {
+    pub(crate) fn load_conversations(&mut self) -> Result<Vec<Rc<RefCell<PhotonConversation>>>> {
         let mut conversations = self
             .store
             .get_all_conversations()?
             .into_iter()
-            .map(|record| self.conversation_from_record(record))
+            .map(|record| self.conversation_from_record(record).map(|conv| Rc::new(RefCell::new(conv))))
             .collect::<Result<Vec<_>>>()?;
-        for (id, conversation) in self.conversations.lock().unwrap().iter() {
-            if !conversations.iter().any(|item| item.id() == id) {
+        for (id, conversation) in self.conversations.iter() {
+            if !conversations.iter().any(|item| item.borrow().id() == id) {
                 conversations.push(conversation.clone());
             }
         }
         Ok(conversations)
     }
 
-    pub(crate) fn conversation(&mut self, id: &Id) -> Result<Option<PhotonConversation>> {
-        if let Some(conversation) = self.conversations.lock().unwrap().get(id) {
+    pub(crate) fn load_conversation(&mut self, id: &Id) -> Result<Option<Rc<RefCell<PhotonConversation>>>> {
+        if let Some(conversation) = self.conversations.get(id) {
             return Ok(Some(conversation.clone()));
         }
-        self.store
+        let conversation = self.store
             .get_conversation(id)?
             .map(|record| self.conversation_from_record(record))
-            .transpose()
+            .transpose()?
+            .map(|conv| Rc::new(RefCell::new(conv)));
+        if let Some(conversation) = &conversation {
+            self.cache_conversation(conversation.clone());
+        }
+        Ok(conversation)
     }
 }
 
@@ -534,7 +517,7 @@ fn identifier(bytes: &[u8]) -> Id {
 
 impl From<RecordFriendRequest> for PhotonFriendRequest {
     fn from(record: RecordFriendRequest) -> Self {
-        Self::restore(
+        Self::from_record(
             identifier(&record.id),
             identifier(&record.initiator),
             record.hello.clone(),

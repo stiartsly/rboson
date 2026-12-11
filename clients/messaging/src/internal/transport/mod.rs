@@ -19,10 +19,11 @@
 // SOFTWARE.
 
 use std::{
+    cell::RefCell,
     future::Future,
     pin::Pin,
     rc::Rc,
-    sync::{Arc, atomic::Ordering},
+    sync::atomic::Ordering,
     time::{Duration, SystemTime},
 };
 use futures::{
@@ -34,7 +35,6 @@ use log::warn;
 use boson_api::{
     Result,
     errors::StateError,
-    CryptoIdentity,
     Id,
     Identity,
 };
@@ -43,7 +43,6 @@ use crate::{
     ContactHandler,
 };
 use crate::internal::{
-    session_context::SessionContext,
     PhotonChannel,
     PhotonContact,
     PhotonConversation,
@@ -55,46 +54,21 @@ pub(super) const MESSAGE_VERSION: u8 = 2;
 pub(super) const RPC_TIMEOUT: Duration = Duration::from_secs(15);
 
 impl RpcServer {
-    fn persisted_session_key(&self, contact_id: &Id) -> Result<Vec<u8>> {
-        let session = self
-            .session_contexts
-            .lock()
-            .unwrap()
-            .get(contact_id)
-            .cloned()
-            .ok_or_else(|| StateError::new("Contact session key is missing"))?;
-        self.user_identity
-            .encrypt_into(self.user_id(), session.private_key())
-    }
-
-    fn session_context(
-        &self,
-        contact_id: Id,
-        session: CryptoIdentity,
-        channel: bool,
-    ) -> SessionContext {
-        let user_identity = Arc::new(self.user_identity.clone());
-        let session_identity = Arc::new(session);
-        if channel {
-            SessionContext::for_channel(contact_id, user_identity, session_identity)
-        } else {
-            SessionContext::for_user(contact_id, user_identity, session_identity)
-        }
-    }
-
     fn origin_timestamp(&self) -> i64 {
         let now = boson_api::as_ms!(SystemTime::now()) as i64;
-        let prev = self.origin_timestamp.load(Ordering::SeqCst);
-        let next = prev.checked_add(1).unwrap();
-        let timestamp = now.max(next);
-        let _ = self.origin_timestamp.compare_exchange(
-            prev,
-            timestamp,
-            Ordering::SeqCst,
-            Ordering::SeqCst,
-        );
-
-        timestamp
+        let mut prev = self.origin_timestamp.load(Ordering::SeqCst);
+        loop {
+            let next = now.max(prev.saturating_add(1));
+            match self.origin_timestamp.compare_exchange_weak(
+                prev,
+                next,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            ) {
+                Ok(_) => return next,
+                Err(actual) => prev = actual,
+            }
+        }
     }
 
     /// Queues a contact resync if one is due and none is already running.
@@ -128,7 +102,7 @@ impl RpcServer {
         self.reconnect_at.set(None);
         self.ready.set(false);
         if self.connected.replace(false) {
-            self.notify_connection(|l| l.on_disconnected());
+            self.listeners.on_disconnected();
         }
     }
 
@@ -148,35 +122,31 @@ impl RpcServer {
         self.contacts_revision.set(revision);
     }
 
-    pub(crate) fn session_context_for(&self, from: &Id) -> Option<SessionContext> {
-        self.session_contexts.lock().unwrap().get(from).cloned()
-    }
-
     pub(crate) async fn put_contact(&self, contact: &PhotonContact) -> Result<()> {
-        let session_key = self.persisted_session_key(contact.id()).ok();
         let revision = self.contacts_revision.get();
         self.repository
             .borrow_mut()
-            .put_contact(revision, contact, session_key.as_deref())?;
+            .put_contact(revision, contact, contact.session_key())?;
+        self.invalidate_conversation_context(contact.id());
         Ok(())
     }
-
 
     pub(crate) fn get_channel(&self, id: &Id) -> Option<PhotonChannel> {
         self.repository.borrow_mut().load_channel(id).ok().flatten()
     }
 
     pub(crate) fn put_channel(&self, channel: &PhotonChannel) -> Result<()> {
-        let _ = self.persisted_session_key(channel.id())?;
         let revision = self.contacts_revision.get();
-        self.repository.borrow_mut().put_channel(revision, channel)
+        self.repository.borrow_mut().put_channel(revision, channel)?;
+        self.invalidate_conversation_context(channel.id());
+        Ok(())
     }
 
     pub(crate) async fn remove_channel(&self, channel_id: &Id) {
         if let Err(error) = self.repository.borrow_mut().remove_channel_locally(channel_id) {
             warn!("Failed to remove channel {channel_id}: {error}");
         }
-        self.session_contexts.lock().unwrap().remove(channel_id);
+        self.repository.borrow_mut().remove_conversation_cache(channel_id);
     }
 
     pub(crate) async fn remove_contact(&self, contact_id: &Id) {
@@ -188,40 +158,56 @@ impl RpcServer {
             warn!("Failed to remove contact {contact_id}: {error}");
         }
         self.repository.borrow_mut().remove_channel_locally(contact_id).ok();
-        self.session_contexts.lock().unwrap().remove(contact_id);
+        self.repository.borrow_mut().remove_conversation_cache(contact_id);
         self.blocked_contacts.lock().unwrap().remove(contact_id);
     }
 
     pub(crate) async fn remove_channels(&self) {
+        let ids = self.repository.borrow_mut().stored_channels()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|channel| channel.id)
+            .collect::<Vec<_>>();
         if let Err(error) = self.repository.borrow_mut().remove_channels(self.contacts_revision.get()) {
             warn!("Failed to remove channels: {error}");
         }
+        for id in ids {
+            self.repository.borrow_mut().remove_conversation_cache(&id);
+        }
     }
 
-    pub(crate) async fn conversation(&self, id: &Id) -> Option<PhotonConversation> {
+    pub(crate) async fn conversation_or_create(&self, id: &Id) -> Result<Rc<RefCell<PhotonConversation>>> {
+        if let Ok(Some(conversation)) = self.repository.borrow_mut().load_conversation(id) {
+            return Ok(conversation);
+        };
+
+        let contact = self
+            .get_contact(id)
+            .await
+            .ok_or_else(|| StateError::new(format!("No contact found for {id}")))?;
+        let conversation = Rc::new(RefCell::new(
+            PhotonConversation::new(contact)
+        ));
         self.repository
             .borrow_mut()
-            .conversation(id)
-            .ok()
-            .flatten()
+            .cache_conversation(conversation.clone());
+
+        Ok(conversation)
     }
 
-    pub(crate) async fn conversations(&self) -> Vec<PhotonConversation> {
-        self.repository
-            .borrow_mut()
-            .load_conversations()
-            .unwrap_or_default()
+    pub(crate) fn ensure_session_context<'a>(
+        &self,
+        conversation: &'a mut PhotonConversation,
+    ) -> Result<&'a mut crate::internal::SessionContext> {
+        conversation.ensure_session_context(&self.session_context_factory)
     }
 
-    pub(crate) async fn put_conversation(&self, conversation: PhotonConversation) -> Result<()> {
+    pub(crate) fn invalidate_conversation_context(&self, id: &Id) {
+        self.repository.borrow_mut().remove_conversation_cache(id);
+    }
+
+    pub(crate) fn put_conversation(&self, conversation: PhotonConversation) -> Result<()> {
         self.repository.borrow_mut().put_conversation(conversation)
-    }
-
-    pub(crate) async fn clear_conversations(&self, id: &Id) -> Result<()> {
-        self.repository
-            .borrow_mut()
-            .remove_messages_in_conversation(id)
-            .map(|_| ())
     }
 
     pub(crate) fn put_friend_request(&self, request: &PhotonFriendRequest) -> Result<()> {

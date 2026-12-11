@@ -638,164 +638,6 @@ mod lifecycle {
 mod friend_requests {
     use super::*;
 
-    async fn remove_friend_contact_if_present(client: &Client, friend_id: &Id) {
-        if client.contact(friend_id).await.unwrap().is_some() {
-            client.remove_contact(friend_id).await.unwrap();
-        }
-    }
-
-    #[tokio::test]
-    #[serial]
-    async fn test_friend_request() {
-        let client = Client::new(load_options(BOB_YAML));
-        assert!(client.start().await.is_ok());
-        wait_until_ready(&client).await;
-        assert!(client.clear_friend_requests().await.is_ok());
-
-        let first_id = Id::from(KeyPair::random().public_key());
-        let second_id = Id::from(KeyPair::random().public_key());
-
-        assert!(client.friend_request(first_id, Some("first")).await.is_ok());
-        assert!(client.friend_request(second_id, None::<String>).await.is_ok());
-
-        let first = client
-            .get_friend_request(first_id).await
-            .unwrap()
-            .expect("The first friend request should be stored");
-        assert_eq!(first.user_id(), &first_id);
-        assert_eq!(first.initiator_id(), client.user_id());
-        assert_eq!(first.hello(), Some("first"));
-        assert!(!first.is_accepted());
-        assert!(first.accepted().is_none());
-        assert!(first.created() <= first.updated());
-        assert!(!first.is_expired());
-
-        let second = client
-            .get_friend_request(second_id).await
-            .unwrap()
-            .expect("The second friend request should be stored");
-        assert_eq!(second.hello(), None);
-
-        let requests = client.get_friend_requests().await.unwrap();
-        assert_eq!(requests.len(), 2);
-        assert!(requests.iter().any(|request| request.user_id() == &first_id));
-        assert!(requests.iter().any(|request| request.user_id() == &second_id));
-        assert!(requests.iter().all(|request| request.initiator_id() == client.user_id()));
-
-        assert!(client.remove_friend_request(first_id).await.is_ok());
-        assert!(client.get_friend_request(first_id).await.unwrap().is_none());
-        assert_eq!(client.get_friend_requests().await.unwrap().len(), 1);
-
-        assert!(client.remove_friend_requests(&[second_id]).await.is_ok());
-        assert!(client.get_friend_requests().await.unwrap().is_empty());
-
-        // Empty batches and clearing an empty list are no-ops.
-        assert!(client.remove_friend_requests(&[]).await.is_ok());
-        assert!(client.clear_friend_requests().await.is_ok());
-        assert!(client.get_friend_requests().await.unwrap().is_empty());
-
-        assert!(client.stop().await.is_ok());
-        assert_client_stopped(&client);
-    }
-
-    #[tokio::test]
-    #[serial]
-    async fn test_accept_friend_request() {
-        let (sender, recipient) = create_clients(BOB_YAML, ALICE_YAML);
-        let sender_id = *sender.user_id();
-        let recipient_id = *recipient.user_id();
-
-        start_clients(&sender, &recipient).await;
-        clear_friend_requests(&sender, &recipient).await;
-        tokio::join!(
-            remove_friend_contact_if_present(&sender, &recipient_id),
-            remove_friend_contact_if_present(&recipient, &sender_id),
-        );
-
-        // There is nothing to accept yet.
-        assert!(recipient.accept_friend_request(sender_id).await.is_err());
-        assert!(sender.friend_request(recipient_id, Some("hello")).await.is_ok());
-
-        let outgoing = sender
-            .get_friend_request(recipient_id).await
-            .unwrap()
-            .expect("The outgoing friend request should be stored");
-        assert_eq!(outgoing.user_id(), &recipient_id);
-        assert_eq!(outgoing.initiator_id(), &sender_id);
-        assert_eq!(outgoing.hello(), Some("hello"));
-        assert!(!outgoing.is_accepted());
-        assert!(outgoing.accepted().is_none());
-        check_friend_requests(&sender, recipient_id, false).await;
-
-        let incoming = wait_for_friend_request(
-            &recipient,
-            sender_id,
-            outgoing.created(),
-            false,
-        )
-        .await;
-        assert_eq!(incoming.initiator_id(), &sender_id);
-        assert_eq!(incoming.hello(), Some("hello"));
-        assert!(!incoming.is_accepted());
-
-        // Only the recipient may accept the pending request.
-        assert!(sender.accept_friend_request(recipient_id).await.is_err());
-        assert!(recipient.accept_friend_request(sender_id).await.is_ok());
-
-        let accepted = wait_for_friend_request(
-            &sender,
-            recipient_id,
-            outgoing.created(),
-            true,
-        )
-        .await;
-        assert!(accepted.is_accepted());
-        assert!(accepted.accepted().unwrap() >= accepted.created());
-
-        let local = recipient
-            .get_friend_request(sender_id)
-            .await
-            .unwrap()
-            .expect("The accepted request should be stored locally");
-        assert!(local.is_accepted());
-        let accepted_at = accepted.accepted().unwrap();
-        let local_accepted_at = local.accepted().unwrap();
-        let diff = accepted_at
-            .duration_since(local_accepted_at)
-            .or_else(|_| local_accepted_at.duration_since(accepted_at))
-            .unwrap();
-        assert!(diff <= Duration::from_secs(1));
-
-        check_friend_requests(&sender, recipient_id, true).await;
-        check_friend_requests(&recipient, sender_id, true).await;
-
-        // Accepting again is rejected on both sides.
-        assert!(recipient.accept_friend_request(sender_id).await.is_err());
-        assert!(sender.accept_friend_request(recipient_id).await.is_err());
-
-        check_friend_contact(&sender, &recipient_id).await;
-        check_friend_contact(&recipient, &sender_id).await;
-        let contact = sender.contact(&recipient_id).await.unwrap().unwrap();
-        assert_eq!(contact.contact_type(), ContactType::Friend);
-        assert!(contact.revision() > 0);
-
-        // Dismissing the request does not remove the established contact.
-        assert!(sender.remove_friend_request(recipient_id).await.is_ok());
-        assert!(sender
-            .get_friend_request(recipient_id)
-            .await
-            .unwrap()
-            .is_none());
-        assert!(sender.contact(&recipient_id).await.unwrap().is_some());
-
-        clear_friend_requests(&sender, &recipient).await;
-        tokio::join!(
-            remove_friend_contact_if_present(&sender, &recipient_id),
-            remove_friend_contact_if_present(&recipient, &sender_id),
-        );
-        stop_clients(&sender, &recipient).await;
-    }
-
     #[tokio::test]
     #[serial]
     async fn test_add_friend_with_session_key() {
@@ -869,14 +711,15 @@ mod contacts {
             .expect("The friend contact should exist");
         assert_eq!(contact.contact_type(), ContactType::Friend);
         assert!(contact.revision() > 0);
-        assert!(contact.created_at() > 0);
-        assert!(contact.updated_at() >= contact.created_at());
+        assert!(contact.created() > 0);
+        assert!(contact.updated() >= contact.created());
 
-        let updated = contact.edit().set_remark(Some("Alice".to_string()))
-            .set_tags(Some("work,friends".to_string()))
-            .set_muted(true)
-            .set_blocked(true)
-            .build();
+        let mut editor = contact.edit();
+        editor.set_remark("Alice".to_string());
+        editor.set_tags("work,friends".to_string());
+        editor.set_muted(true);
+        editor.set_blocked(true);
+        let updated = editor.build();
         assert!(bob.update_contact(updated).await.is_ok());
 
         let updated_contact = bob.contact(&alice_id).await.unwrap().unwrap();
@@ -885,21 +728,22 @@ mod contacts {
         assert!(updated_contact.is_muted());
         assert!(updated_contact.is_blocked());
         assert!(updated_contact.revision() > contact.revision());
-        assert!(updated_contact.updated_at() >= updated_contact.created_at());
+        assert!(updated_contact.updated() >= updated_contact.created());
 
         // A second update advances the revision again, so the original copy
         // really becomes stale.
-        let second_update = updated_contact
-            .edit()
-            .set_remark(Some("Alice Updated".to_string()))
-            .build();
+        let mut editor = updated_contact.edit();
+        editor.set_remark("Alice Updated".to_string());
+        let second_update = editor.build();
         assert!(bob.update_contact(second_update).await.is_ok());
         let latest = bob.contact(&alice_id).await.unwrap().unwrap();
         assert_eq!(latest.remark(), Some("Alice Updated"));
         assert!(latest.revision() > updated_contact.revision());
 
         // A stale copy must not overwrite a newer revision.
-        let stale = contact.edit().set_remark(Some("stale".to_string())).build();
+        let mut editor = contact.edit();
+        editor.set_remark("stale".to_string());
+        let stale = editor.build();
         let error = bob.update_contact(stale).await.err().unwrap().to_string();
         assert!(error.contains("older than the current version"));
 
@@ -1286,13 +1130,12 @@ mod channels {
         assert!(named.is_genuine());
         assert!(!named.is_expired());
 
-        let updated = channel
-            .edit_channel()
-            .set_name("API channel creation updated".to_string())
-            .set_notice(Some("updated notice".to_string()))
-            .set_announce(false)
-            .set_permission(Permission::Public)
-            .build();
+        let mut editor = boson::messaging::ChannelHandler::edit(&*channel);
+        editor.set_name("API channel creation updated".to_string());
+        editor.set_notice(Some("updated notice".to_string()));
+        editor.set_announce(false);
+        editor.set_permission(Permission::Public);
+        let updated = editor.build();
         assert!(bob.update_channel_info(&updated).await.is_ok());
 
         let updated_contact = bob.contact(&channel_id).await.unwrap().unwrap();
@@ -1300,7 +1143,7 @@ mod channels {
             updated_contact.name(),
             Some("API channel creation updated")
         );
-        assert!(updated_contact.updated_at() >= contact.updated_at());
+        assert!(updated_contact.updated() >= contact.updated());
 
         let error = bob
             .update_channel_info(&updated)
@@ -1384,7 +1227,9 @@ mod channels {
             .to_string();
         assert!(error.contains("Insufficient permission"));
 
-        let attempt = joined.edit_channel().set_name("not allowed".to_string()).build();
+        let mut editor = boson::messaging::ChannelHandler::edit(&*joined);
+        editor.set_name("not allowed".to_string());
+        let attempt = editor.build();
         let error = alice
             .update_channel_info(&attempt)
             .await

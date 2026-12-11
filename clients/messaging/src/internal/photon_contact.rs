@@ -18,6 +18,10 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+use std::{
+    any::Any,
+    time::SystemTime
+};
 use serde::{Serialize, Deserialize};
 
 use boson_api::{
@@ -34,7 +38,7 @@ use crate::{
 };
 use super::{
     ChannelInfo,
-    OpaqueContact,
+    OpaqueContact
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -127,11 +131,11 @@ impl PhotonContact {
         }
     }
 
-    pub(crate) fn from(ci: &ChannelInfo, session_key: Option<Vec<u8>>) -> Self {
+    pub(crate) fn from_channel_info(ci: &ChannelInfo) -> Self {
         Self {
             id: *ci.channel_id(),
             contact_type: ContactType::Channel as i32,
-            session_key,
+            session_key: ci.session_key().map(ToOwned::to_owned),
             name: ci.name().map(ToString::to_string),
             remark: None,
             tags: None,
@@ -142,6 +146,14 @@ impl PhotonContact {
             revision: 0,
             channel: None,
         }
+    }
+
+    pub(crate) fn from_channel(channel: &dyn crate::ChannelHandler) -> Self {
+        let any: &dyn Any = channel;
+        if let Some(channel) = any.downcast_ref::<crate::internal::PhotonChannel>() {
+            return channel.contact().clone();
+        }
+        Self::new(*channel.id(), ContactType::Channel, channel.created())
     }
 
     pub(crate) fn session_key(&self) -> Option<&[u8]> {
@@ -184,34 +196,29 @@ impl PhotonContact {
         self.id == other.id
     }
 
-    pub(crate) fn session(&self, identity: &boson_api::CryptoIdentity) -> Result<Option<boson_api::CryptoIdentity>> {
-        let Some(encrypted) = self.session_key.as_deref() else {
-            return if self.contact_type == ContactType::Auto as i32 {
-                Ok(None)
-            } else {
-                Err(EncodingError::new("Contact session key is missing or malformed"))
-            };
-        };
-
-        let key = identity
-            .decrypt_into(identity.id(), encrypted)
-            .map_err(|error| {
-                AuthenticationError::new(format!(
-                    "Decrypting contact session key failed: {error}"
-                ))
-            })?;
-        let session = boson_api::CryptoIdentity::try_from(key.as_slice()).map_err(|error| {
-            AuthenticationError::new(format!("Invalid contact session key: {error}"))
-        })?;
-        Ok(Some(session))
+    pub(crate) fn created_at(&self) -> i64 {
+        self.created_at
     }
 
-    pub(crate) fn to_opaque(&self, data: Vec<u8>) -> OpaqueContact {
-        OpaqueContact::new(
+    pub(crate) fn updated_at(&self) -> i64 {
+        self.updated_at
+    }
+
+    pub(crate) fn edit_contact(&self) -> PhotonContactEditor {
+        PhotonContactEditor::new(self.clone())
+    }
+
+    pub(crate) fn to_opaque(&self, identity: &boson_api::CryptoIdentity) -> Result<OpaqueContact> {
+        let encoded = self.serialize();
+        let encrypted = identity
+            .encrypt_into(identity.id(), &encoded)
+            .unwrap();
+
+        Ok(OpaqueContact::new(
             self.id,
             self.revision,
-            data
-        )
+            encrypted
+        ))
     }
 
     pub(crate) fn serialize(&self) -> Vec<u8> {
@@ -222,49 +229,6 @@ impl PhotonContact {
 impl PartialEq for PhotonContact {
     fn eq(&self, other: &Self) -> bool {
         self.is(other)
-    }
-}
-
-impl PhotonContact {
-    pub(crate) fn from_contact(contact: &crate::Contact) -> Self {
-        Self {
-            id: *contact.id(),
-            contact_type: contact.contact_type() as i32,
-            session_key: contact.session_key().map(|key| key.to_vec()),
-            name: contact.name().map(ToString::to_string),
-            remark: contact.remark().map(ToString::to_string),
-            tags: contact.tags().map(ToString::to_string),
-            muted: contact.is_muted(),
-            blocked: contact.is_blocked(),
-            created_at: contact.created_at(),
-            updated_at: contact.updated_at(),
-            revision: contact.revision(),
-            channel: None,
-        }
-    }
-
-    pub(crate) fn to_opaque_document(&self, identity: &boson_api::CryptoIdentity) -> Result<OpaqueContact> {
-        let encoded = serde_cbor::to_vec(self)
-            .map_err(|error| EncodingError::new(format!("Encoding contact failed: {error}")))?;
-        let encrypted = identity
-            .encrypt_into(identity.id(), &encoded)
-            .map_err(|error| EncodingError::new(format!("Encrypting contact failed: {error}")))?;
-        Ok(self.to_opaque(encrypted))
-    }
-}
-
-impl PhotonContact {
-    pub(crate) fn from_channel(channel: &dyn crate::ChannelHandler) -> Self {
-        let mut contact = Self::new(*channel.id(), ContactType::Channel, channel.created_at());
-        contact.session_key = channel.session_key().map(|key| key.to_vec());
-        contact.name = channel.name().map(ToString::to_string);
-        contact.remark = channel.remark().map(ToString::to_string);
-        contact.tags = channel.tags().map(ToString::to_string);
-        contact.muted = channel.is_muted();
-        contact.blocked = channel.is_blocked();
-        contact.revision = channel.revision();
-        contact.updated_at = channel.updated_at();
-        contact
     }
 }
 
@@ -297,11 +261,11 @@ impl ContactHandler for PhotonContact {
         self.blocked
     }
 
-    fn created_at(&self) -> i64 {
+    fn created(&self) -> i64 {
         self.created_at
     }
 
-    fn updated_at(&self) -> i64 {
+    fn updated(&self) -> i64 {
         self.updated_at
     }
 
@@ -309,23 +273,10 @@ impl ContactHandler for PhotonContact {
         self.revision
     }
 
-    fn session_key(&self) -> Option<&[u8]> {
-        self.session_key.as_deref()
-    }
-
     fn edit(&self) -> Box<dyn ContactEditorHandler> {
-        Box::new(PhotonContactEditor(self.clone())) as Box<dyn ContactEditorHandler>
-    }
-
-    fn clone_box(&self) -> Box<dyn ContactHandler> {
-        Box::new(self.clone())
-    }
-
-    fn set_revision(&mut self, revision: i32) {
-        self.revision = revision;
+        PhotonContactEditor::new(self.clone()).into()
     }
 }
-
 impl Into<Contact> for PhotonContact {
     fn into(self) -> Contact {
         Box::new(self)
@@ -333,61 +284,183 @@ impl Into<Contact> for PhotonContact {
 }
 
 impl From<Contact> for PhotonContact {
-    fn from(contact: Contact) -> Self {
-        Self::from_contact(&contact)
+    fn from(value: Contact) -> Self {
+        let value: Box<dyn Any> = value;
+            *value
+                .downcast::<Self>()
+                .expect("not a PhotonContact object")
     }
 }
 
-pub struct PhotonContactEditor(PhotonContact);
+pub(crate) struct PhotonContactEditor {
+    session_key: Option<Vec<u8>>,
+    name: Option<String>,
+    remark: Option<String>,
+    tags: Option<String>,
+    muted: bool,
+    blocked: bool,
+    updated_at: i64,
+    revision: i32,
+
+    contact: PhotonContact,
+    modified: bool,
+}
+
+impl PhotonContactEditor {
+    pub(crate) fn new(contact: PhotonContact) -> Self {
+        Self {
+            session_key: contact.session_key.clone(),
+            name: contact.name.clone(),
+            remark: contact.remark.clone(),
+            tags: contact.tags.clone(),
+            muted: contact.muted,
+            blocked: contact.blocked,
+            updated_at: contact.updated_at,
+            revision: contact.revision,
+            contact,
+            modified: false,
+        }
+    }
+
+    pub(crate) fn set_session_key(&mut self, session_key: Option<Vec<u8>>) -> &mut Self {
+        if self.session_key != session_key {
+            self.session_key = session_key;
+            self.modified = true;
+            self.updated_at = boson_api::as_ms!(SystemTime::now()) as i64;
+        }
+        self
+    }
+
+    pub(crate) fn set_name(&mut self, name: Option<String>) -> &mut Self {
+        if self.name != name {
+            self.name = name;
+            self.modified = true;
+            self.updated_at = boson_api::as_ms!(SystemTime::now()) as i64;
+        }
+        self
+    }
+
+    pub(crate) fn set_remark_option(&mut self, remark: Option<String>) -> &mut Self {
+        if self.remark != remark {
+            self.remark = remark;
+            self.modified = true;
+            self.updated_at = boson_api::as_ms!(SystemTime::now()) as i64;
+        }
+        self
+    }
+
+    pub(crate) fn set_tags_option(&mut self, tags: Option<String>) -> &mut Self {
+        if self.tags != tags {
+            self.tags = tags;
+            self.modified = true;
+            self.updated_at = boson_api::as_ms!(SystemTime::now()) as i64;
+        }
+        self
+    }
+
+    pub(crate) fn set_muted(&mut self, muted: bool) -> &mut Self {
+        if self.muted != muted {
+            self.muted = muted;
+            self.modified = true;
+            self.updated_at = boson_api::as_ms!(SystemTime::now()) as i64;
+        }
+        self
+    }
+
+    pub(crate) fn set_blocked(&mut self, blocked: bool) -> &mut Self {
+        if self.blocked != blocked {
+            self.blocked = blocked;
+            self.modified = true;
+            self.updated_at = boson_api::as_ms!(SystemTime::now()) as i64;
+        }
+        self
+    }
+
+    pub(crate) fn set_updated_at(&mut self, updated_at: i64) -> &mut Self {
+        if self.updated_at != updated_at {
+            self.updated_at = updated_at;
+            self.modified = true;
+        }
+        self
+    }
+
+    pub(crate) fn set_revision(&mut self, revision: i32) -> &mut Self {
+        if self.revision != revision {
+            self.revision = revision;
+            self.modified = true;
+        }
+        self
+    }
+
+    pub(crate) fn patch(&mut self) -> &mut Self {
+        self
+    }
+
+    pub(crate) fn build(self) -> PhotonContact {
+        if !self.modified {
+            return self.contact;
+        }
+
+        let mut contact = self.contact;
+        contact.session_key = self.session_key;
+        contact.name = self.name;
+        contact.remark = self.remark;
+        contact.tags = self.tags;
+        contact.muted = self.muted;
+        contact.blocked = self.blocked;
+        contact.updated_at = self.updated_at;
+        contact.revision = self.revision;
+        contact
+    }
+}
 
 impl ContactEditorHandler for PhotonContactEditor {
-    fn set_name(mut self: Box<Self>, name: Option<String>) -> Box<dyn ContactEditorHandler> {
-        self.0.name = name;
-        self
+    fn set_remark(&mut self, remark: String) {
+        self.set_remark_option(Some(remark));
     }
 
-    fn set_remark(mut self: Box<Self>, remark: Option<String>) -> Box<dyn ContactEditorHandler> {
-        self.0.remark = remark;
-        self
+    fn set_tags(&mut self, tags: String) {
+        self.set_tags_option(Some(tags));
     }
 
-    fn set_tags(mut self: Box<Self>, tags: Option<String>) -> Box<dyn ContactEditorHandler> {
-        self.0.tags = tags;
-        self
+    fn set_muted(&mut self, muted: bool) {
+        if self.muted != muted {
+            self.muted = muted;
+            self.modified = true;
+            self.updated_at = boson_api::as_ms!(SystemTime::now()) as i64;
+        }
     }
 
-    fn set_muted(mut self: Box<Self>, muted: bool) -> Box<dyn ContactEditorHandler> {
-        self.0.muted = muted;
-        self
+    fn set_blocked(&mut self, blocked: bool) {
+        if self.blocked != blocked {
+            self.blocked = blocked;
+            self.modified = true;
+            self.updated_at = boson_api::as_ms!(SystemTime::now()) as i64;
+        }
     }
 
-    fn set_blocked(mut self: Box<Self>, blocked: bool) -> Box<dyn ContactEditorHandler> {
-        self.0.blocked = blocked;
-        self
-    }
+    fn build(self: Box<Self>) -> Box<dyn ContactHandler> {
+        let this = *self;
+        if !this.modified {
+            return Box::new(this.contact) as Box<dyn ContactHandler>;
+        }
 
-    fn set_session_key(mut self: Box<Self>, session_key: Option<Vec<u8>>) -> Box<dyn ContactEditorHandler> {
-        self.0.session_key = session_key;
-        self
+        let mut contact = this.contact;
+        contact.session_key = this.session_key;
+        contact.name = this.name;
+        contact.remark = this.remark;
+        contact.tags = this.tags;
+        contact.muted = this.muted;
+        contact.blocked = this.blocked;
+        contact.updated_at = this.updated_at;
+        contact.revision = this.revision;
+        Box::new(contact) as Box<dyn ContactHandler>
     }
+}
 
-    fn set_updated_at(mut self: Box<Self>, updated_at: i64) -> Box<dyn ContactEditorHandler> {
-        self.0.updated_at = updated_at;
-        self
-    }
-
-    fn set_revision(mut self: Box<Self>, revision: i32) -> Box<dyn ContactEditorHandler> {
-        self.0.revision = revision;
-        self
-    }
-
-    fn build(mut self: Box<Self>) -> Box<dyn ContactHandler> {
-        self.0.updated_at = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis() as i64)
-            .unwrap_or(0);
-        self.0.revision += 1;
-        Box::new(self.0) as Box<dyn ContactHandler>
+impl Into<Box<dyn ContactEditorHandler>> for PhotonContactEditor {
+    fn into(self) -> Box<dyn ContactEditorHandler> {
+        Box::new(self)
     }
 }
 

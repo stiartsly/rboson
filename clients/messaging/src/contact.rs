@@ -18,10 +18,11 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+use std::any::Any;
 use boson_api::{
+    Id,
     Result,
     Error,
-    Id,
     errors::ArgumentError,
 };
 
@@ -58,7 +59,7 @@ impl TryFrom<i32> for ContactType {
 
 /// A contact entry in the local contact list.
 ///
-pub trait ContactHandler: Send + Sync {
+pub trait ContactHandler: Send + Sync + Any {
     /// The unique boson `Id` of this contact.
     fn id(&self) -> &Id;
 
@@ -81,58 +82,31 @@ pub trait ContactHandler: Send + Sync {
     fn is_blocked(&self) -> bool;
 
     /// Timestamp when this contact was first created locally, in milliseconds.
-    fn created_at(&self) -> i64;
+    fn created(&self) -> i64;
 
     /// Timestamp of the last update to this contact's record, in milliseconds.
-    fn updated_at(&self) -> i64;
+    fn updated(&self) -> i64;
 
     /// Monotonically increasing revision counter for sync purposes.
     fn revision(&self) -> i32;
 
-    fn session_key(&self) -> Option<&[u8]> {
-        None
-    }
-
     /// Creates an editor that builds a new contact without mutating this one.
     fn edit(&self) -> Box<dyn ContactEditorHandler>;
-
-    /// Clones this contact into a new boxed trait object.
-    fn clone_box(&self) -> Box<dyn ContactHandler>;
-
-    /// Updates the local revision counter.
-    fn set_revision(&mut self, revision: i32);
-}
-
-impl Clone for Box<dyn ContactHandler> {
-    fn clone(&self) -> Self {
-        self.clone_box()
-    }
 }
 
 // Builder for an immutable contact update.
 pub trait ContactEditorHandler: Send + Sync {
-    /// Set the display name.
-    fn set_name(self: Box<Self>, name: Option<String>) -> Box<dyn ContactEditorHandler>;
-
     /// Set the user-defined remark (alias).
-    fn set_remark(self: Box<Self>, remark: Option<String>) -> Box<dyn ContactEditorHandler>;
+    fn set_remark(&mut self, remark: String);
 
     /// Set the user-defined tags.
-    fn set_tags(self: Box<Self>, tags: Option<String>) -> Box<dyn ContactEditorHandler>;
+    fn set_tags(&mut self, tags: String);
 
     /// Toggle the muted state.
-    fn set_muted(self: Box<Self>, muted: bool) -> Box<dyn ContactEditorHandler>;
+    fn set_muted(&mut self, muted: bool);
 
     /// Toggle the blocked state.
-    fn set_blocked(self: Box<Self>, blocked: bool) -> Box<dyn ContactEditorHandler>;
-
-    /// Set the encrypted session key.
-    fn set_session_key(self: Box<Self>, session_key: Option<Vec<u8>>) -> Box<dyn ContactEditorHandler>;
-
-    /// Set the updated timestamp.
-    fn set_updated_at(self: Box<Self>, updated_at: i64) -> Box<dyn ContactEditorHandler>;
-
-    fn set_revision(self: Box<Self>, revision: i32) -> Box<dyn ContactEditorHandler>;
+    fn set_blocked(&mut self, blocked: bool);
 
     /// Build the updated immutable contact.
     fn build(self: Box<Self>) -> Box<dyn ContactHandler>;

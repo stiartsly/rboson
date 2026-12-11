@@ -19,6 +19,7 @@
 // SOFTWARE.
 
 use std::{
+    any::Any,
     hash::Hash,
     time::SystemTime,
 };
@@ -39,12 +40,13 @@ use super::{
     PhotonContact,
     PhotonMessage,
     SessionContext,
+    SessionContextFactory,
 };
 
 #[derive(Clone)]
 pub struct PhotonConversation {
     contact         : PhotonContact,
-    session_context : SessionContext,
+    session_context : Option<SessionContext>,
 
     last_message    : Option<PhotonMessage>,
     preview         : Option<String>,
@@ -53,23 +55,19 @@ pub struct PhotonConversation {
 impl PhotonConversation {
     pub(crate) const MAX_SNIPPET_LENGTH: usize = 128;
 
-    pub(crate) fn new(
-        contact: PhotonContact,
-        session_context: SessionContext
-    ) -> Self {
-        Self::with_message(contact, None, session_context)
+    pub(crate) fn new(contact: PhotonContact) -> Self {
+        Self::with_message(contact, None)
     }
 
     pub(crate) fn with_message(
         contact: PhotonContact,
         message: Option<PhotonMessage>,
-        session_context: SessionContext
     ) -> Self {
         let mut conversation = Self {
             contact,
             last_message: None,
             preview: None,
-            session_context,
+            session_context: None,
         };
 
         if let Some(message) = message {
@@ -122,8 +120,24 @@ impl PhotonConversation {
         Ok(())
     }
 
-    pub(crate) fn session_context(&self) -> &SessionContext {
-        &self.session_context
+    pub(crate) fn ensure_session_context(
+        &mut self,
+        factory: &SessionContextFactory,
+    ) -> Result<&mut SessionContext> {
+        if self.session_context.is_none() {
+            self.session_context = Some(factory.create(&self.contact)?);
+        }
+        Ok(self.session_context.as_mut().unwrap())
+    }
+
+    /// Creates an owned snapshot without the crypto context, for API results.
+    pub(crate) fn snapshot(&self) -> Self {
+        Self {
+            contact: self.contact.clone(),
+            session_context: None,
+            last_message: self.last_message.clone(),
+            preview: self.preview.clone(),
+        }
     }
 }
 
@@ -169,8 +183,11 @@ impl Into<Conversation> for PhotonConversation {
     }
 }
 
-impl Into<Conversation> for Box<PhotonConversation> {
-    fn into(self) -> Conversation {
-        self
+impl From<Conversation> for PhotonConversation {
+    fn from(value: Conversation) -> Self {
+        let value: Box<dyn Any> = value;
+        *value
+            .downcast::<Self>()
+            .expect("not a PhotonConversation object")
     }
 }
